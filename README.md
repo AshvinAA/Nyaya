@@ -29,21 +29,21 @@ This is explicitly scoped as a **demo and proof-of-pipeline**, not a production 
 
 The two claims reinforce each other rather than compete — the corpus is genuinely messy and high-stakes in exactly the ways that justify the pipeline's engineering, not as a checklist of impressive-sounding techniques.
 
-⚠️ **Only the ingestion side of this claim exists in code today.** See [Current implementation status](#current-implementation-status) for the honest breakdown — it is the most accurate section of this README.
+⚠️ **Ingestion is built and has run on the full corpus. Retrieval is built but has not been evaluated. Generation and evaluation do not exist yet.** See [Current implementation status](#current-implementation-status) for the honest breakdown — it is the most accurate section of this README.
 
 ## Architecture
 
-The corpus is real primary sources in `docs/`: the Bangladesh Labour Act 2006 (English, up to the 2018 amendments), the same Act's English text as of September 2015 (historical), the Bangladesh Labour (Amendment) Act 2026 (Bangla gazette), the Labour Rules 2015 (unofficial English translation), the December 2023 garments minimum-wage gazette (Bangla), the 2024 notice raising the RMG annual increment to 9%, the EPZ Labour Act 2019 (authentic English text), the Legal 500 Bangladesh employment guide, ILO Committee on Freedom of Association materials, and the CPD 2023 RMG wage-revision report.
+The corpus is real primary sources in `docs/`: the Bangladesh Labour Act 2006 (English, up to the 2018 amendments), the same Act's English text as of September 2015 (historical), the Bangladesh Labour (Amendment) Act 2026 (Bangla gazette), the Labour Rules 2015 (unofficial English translation), the December 2023 garments minimum-wage gazette (Bangla), two further gazette files (2021 and 2025), the Legal 500 Bangladesh employment guide, the ILO Committee on Freedom of Association report, and the CPD 2023 RMG wage-revision report. The EPZ Labour Act 2019 and a 2024 increment notice appear in the metadata registry, but there is no file for them in `docs/`.
 
-> **Corpus correction (2026-11-12).** Earlier versions of this README described a "2015 wage gazette" and a "2025 amendment ordinance" in the corpus; neither was there (three files had been misidentified). The 2025 Ordinance has been replaced by the 2026 Amendment Act, which is now the `amendment_overlay` with `legal_status: ratified`. Mentions of the "2025 Ordinance" and `pending_ratification` below describe the original design and should be read as "the amendment overlay". The 2026 Act and the 2023 wage gazette have no usable text layer and are not retrievable until OCR'd or transcribed.
+> **Corpus correction (2026-11-12).** Earlier versions of this README described a "2015 wage gazette" and a "2025 amendment ordinance" in the corpus; neither was there (three files had been misidentified). The 2025 Ordinance has been replaced by the 2026 Amendment Act, which is now the `amendment_overlay` with `legal_status: ratified`. Mentions of the "2025 Ordinance" and `pending_ratification` below describe the original design and should be read as "the amendment overlay". The 2026 Act and the 2023 wage gazette have no usable text layer, so they are indexed from hand transcriptions in `docs/transcriptions/`. Those were transcribed on 2026-11-18, and every page was re-checked against its image on 2026-11-29. A human proofread is still pending.
 
 The full pipeline is designed across two architecture documents, and each stage is implemented only where this repo says so:
 
 | | Document | Status |
 |---|---|---|
 | Ingestion (Stages 0–7) | [INGESTION_PIPELINE.md](INGESTION_PIPELINE.md) | **Stages 1–7 implemented end to end** |
-| Retrieval (Stages 1–7) | [RETRIEVAL_PIPELINE.md](RETRIEVAL_PIPELINE.md) | **Designed and specified; not yet built** |
-| Evaluation (RAGAS + LangSmith + ablation table) | (spec lives inside the two docs above) | **Not started** |
+| Retrieval (Stages 1–7 + orchestrator) | [RETRIEVAL_PIPELINE.md](RETRIEVAL_PIPELINE.md) | **Implemented in `retrieval/`; not yet evaluated** |
+| Evaluation (RAGAS + LangSmith + ablation table) | (spec lives inside the two docs above) | **Gold set (8 queries) and filter/gold checks, ablation runner written; no numbers yet** |
 
 ### Ingestion — what actually runs today
 
@@ -62,11 +62,11 @@ The metadata registry in `ingestion/doc_metadata.py` is the code-side implementa
 
 📄 Full architecture decisions and rationale: [INGESTION_PIPELINE.md](INGESTION_PIPELINE.md) · implementation details: [`ingestion/README.md`](ingestion/README.md)
 
-### Retrieval — designed in full, not yet coded
+### Retrieval — implemented, not yet evaluated
 
 [RETRIEVAL_PIPELINE.md](RETRIEVAL_PIPELINE.md) specifies the full retrieval architecture: multi-query expansion (colloquial-Bangla → formal-legal-English register bridging) → hybrid dense+sparse search with `in_force`/`legal_status` metadata pre-filtering → reciprocal rank fusion → retrieval-time dedup (distinct from the ingestion-time dedup, with the same hard cross-layer guard) → BGE-Reranker-v2-M3 reranking against the *original* query → conditional MMR for genuinely multi-aspect queries → parent/table resolution → overlay-vs-base dual-labeling, never silent conflict resolution. Every query produces a per-stage JSON trace as the evaluation substrate, and every stage has a defined, loudly-logged fallback ("convenience features may degrade; legal-applicability filters may not").
 
-**No code in this repo implements any of that yet.** The demo index is dense-only Chroma; the sparse half of the hybrid design (BGE-M3's learned lexical weights in Qdrant named vectors — *not* BM25) is the first upgrade on the path, and the retrieval design deliberately swaps it in without changing any downstream code.
+**The code is in [`retrieval/`](retrieval/), one module per stage.** [`retrieval/orchestrator.py`](retrieval/orchestrator.py) wires them into `retrieve(query) -> (context_set, trace)`, and [`retrieval/cli.py`](retrieval/cli.py) runs one query and writes its trace to `retrieval_traces/`. Where it differs from the document: Stage 1 calls the hosted Gemini API by default (Ollama `llama3.2` is the fallback), and Stage 5 runs the BGE reranker. The index is still dense-only Chroma. The sparse half of the hybrid design (BGE-M3's learned lexical weights in Qdrant named vectors — *not* BM25) is not built; the retrieval design swaps it in without changing downstream code. Nothing has been scored against the gold set yet.
 
 ### Cross-lingual design (planned)
 
@@ -76,33 +76,33 @@ The legal corpus is ingested in English (official translations where they exist)
 
 The honest audit, verified against the code and the artifacts of a real run in `ingestion_output/`:
 
-**✅ Working end to end — ingestion Stages 1–7.** The `ingestion/` package (14 modules, one per stage) runs the full corpus through routing, dual-path chunking, the validation gate, parent-child indexing, metadata tagging, authority-resolved dedup, and BGE-M3 embedding into Chroma. The committed `index_manifest.json` shows a real build: **192 children in → 170 indexed** (22 excluded as front matter or deduplicated), 1024-dim BGE-M3, Chroma collection `nyaya_children`, flat filterable metadata. The committed `validation_report.json` and `dedup_report.json` show the gate and dedup pass actually ran and are auditable — 12 exact + 10 near-duplicate demotions, 1 table quarantined to manual review.
+**✅ Working end to end — ingestion Stages 1–7.** The `ingestion/` package (14 modules, one per stage) runs the full corpus through routing, dual-path chunking, the validation gate, parent-child indexing, metadata tagging, authority-resolved dedup, and BGE-M3 embedding into Chroma. The Kaggle build's `index_manifest.json` shows **7,813 children in → 6,980 indexed** (833 excluded), 1024-dim BGE-M3 on CUDA, Chroma collection `nyaya_children`, flat filterable metadata. `dedup_report.json` attributes all 833 exclusions to exact-hash duplicates (0 near-duplicates at threshold 0.92). `validation_report.json` covers 10 documents, none blocked by the gate. These output folders are gitignored, so they exist only on the machine that holds the downloaded build.
 
 **⚠️ Partially implemented:**
 - **Stage 0 (corpus consolidation)** exists only as the code-side metadata registry (`text_layer`, `legal_status`, `in_force` per document), not as a physically consolidated base text. The Act with ratified amendments is represented by the English Act PDF as the base document; a true hand-consolidated merged text is not yet built.
 - The **dense-only demo index** (Chroma) is short of the plan's dense+sparse hybrid target (BGE-M3 sparse in Qdrant named vectors) — acknowledged in both the ingestion and retrieval docs, deliberately structured so the upgrade changes only ingestion Stage 7.
 
-**🚧 Designed but not implemented:**
-- **The entire retrieval pipeline** — multi-query expansion, RRF fusion, retrieval-time dedup, reranking, MMR, parent resolution, overlay labeling, the per-query trace. An earlier retrieval experiment (Ollama llama3.2 chat, hybrid search, a reranker draft) existed in this repo's history and was deliberately cleaned out; the surviving artifact is the strategy document [RETRIEVAL_PIPELINE.md](RETRIEVAL_PIPELINE.md).
+**🧪 Implemented but not yet evaluated:**
+- **Retrieval** (`retrieval/`): multi-query expansion (Gemini, Ollama fallback), dense search with metadata filters, RRF fusion, retrieval-time dedup, BGE reranking, conditional MMR, parent resolution, overlay/base pair labelling (with base-section completion, added 2026-11-28), and a JSON trace per query. Its only traces so far are four `--no-llm` smoke-test runs from the Kaggle build (2026-11-27), made before the pair-completion change. The regression scripts in `tests/` cover glyph handling, Bangla dedup and pair completion. They pass, but none of them runs retrieval end to end.
 - **Voice (Bangla ASR/TTS)** — explicitly deferred until the text pipeline is solid and evaluated. Not a stretch goal; a deliberate scope line.
 
 **❌ Not started:**
-- **The evaluation harness** — no RAGAS or LangSmith integration, no hand-verified test query set (the input everything downstream depends on), no ablation config, no custom metrics (number/entity preservation, conflict-handling correctness, advocacy-vs-primary-law discrimination), no judge-model validation for Bangla output. This is explicitly a named prerequisite in the plans: the test set is to be built *before* retrieval Stage 1, since every stage is measured against it.
+- **Generation-side evaluation** — no RAGAS or LangSmith integration, no number/entity-preservation check, no conflict-handling or advocacy-vs-primary-law metrics (these need generated answers), and no judge-model validation for Bangla output. The retrieval side has a harness: `eval/metrics.py` (filter-correctness and gold checks on traces, 18 unit tests in `tests/test_eval_metrics.py`) and `eval/run_ablation.py` (four configs). It has produced no numbers yet, because each run needs about 5 GB of free RAM.
 - Factory/vacancy matching (PostgreSQL structured data), LangGraph orchestration, and the LLM generation stage itself.
 
-**The currently implemented system scope is: PDFs in → validated, structure-preserving, deduplicated, metadata-tagged child chunks + parent store + vector index out.** No query path, no generation, no answers yet. Everything described in the problem and solution sections above is the target this pipeline is being built toward, in that order.
+**The implemented scope is: PDFs in → validated, structure-preserving, deduplicated, metadata-tagged child chunks + parent store + vector index out (ingestion); and a query in → labelled, parent-resolved context set + JSON trace out (retrieval). No generation, no answers, and no evaluation numbers yet.** Everything described in the problem and solution sections above is the target this pipeline is being built toward, in that order.
 
 ## Tech stack
 
 As actually used in code (`requirements.txt`), with planned-but-not-yet-integrated pieces marked:
 
-**Implemented today:** Python 3 + LangChain community connectors · `pdfplumber` (extraction, table detection) · `sentence-transformers` (BGE-M3 for Stage 7 embeddings; MiniLM as the dedup scorer and the loud fallback embedder) · `langchain-chroma`/`chromadb` (dense-only vector store, collection `nyaya_children`) · `langchain-text-splitters` (token-cap fallback) · `langchain-huggingface` · `python-dotenv` · optional local Ollama client with `langchain-ollama` (chat model: **`llama3.2` — the current dev stand-in, deliberately weak at Bangla; already flagged in the retrieval docs as the riskiest LLM-dependent step**).
+**Implemented today:** Python 3 + LangChain community connectors · `pdfplumber` (extraction, table detection) · `sentence-transformers` (BGE-M3 for Stage 7 embeddings; MiniLM as the dedup scorer and the loud fallback embedder) · `langchain-chroma`/`chromadb` (dense-only vector store, collection `nyaya_children`) · `langchain-text-splitters` (token-cap fallback) · `langchain-huggingface` · `python-dotenv` · Gemini API for Stage 1 expansion (stdlib `urllib`, so no extra package; `gemini-3.6-flash` by default) · BGE-Reranker-v2-M3 for Stage 5 via `sentence-transformers` · optional local Ollama client with `langchain-ollama` (fallback chat model: **`llama3.2` — the current dev stand-in, deliberately weak at Bangla; already flagged in the retrieval docs as the riskiest LLM-dependent step**).
 
-**Designed, not yet integrated:** Qdrant (sparse named vectors for the dense+sparse hybrid) · BGE-Reranker-v2-M3 (cross-encoder reranking; the earlier draft was removed in this repo's history) · a production LLM replacing the local dev stand-in (Groq Llama 3.3 70B / Gemini Flash per the plans — *not verified against code, since no such integration exists yet*) · LangGraph (orchestration) · PostgreSQL (factory/vacancy structured data) · Groq Whisper (ASR) + TTS · RAGAS + LangSmith (evaluation).
+**Designed, not yet integrated:** Qdrant (sparse named vectors for the dense+sparse hybrid) · a generation LLM (Groq Llama 3.3 70B per the plans; nothing calls it yet) · LangGraph (orchestration) · PostgreSQL (factory/vacancy structured data) · Groq Whisper (ASR) + TTS · RAGAS + LangSmith (evaluation).
 
 ## Setup / how to run
 
-The only runnable pipeline right now is **ingestion**.
+Ingestion and retrieval run from the command line. Evaluation and generation do not exist yet.
 
 ```bash
 # 1. Create and use a Python venv
@@ -112,8 +112,8 @@ source venv/Scripts/activate          # Git Bash / Windows: venv/Scripts/python
 # 2. Install pinned dependencies
 venv/Scripts/python -m pip install -r requirements.txt
 
-# 3. (Optional) the demo LLM for later stages — not needed for ingestion itself
-ollama pull llama3.2
+# 3. Stage 1 query expansion (retrieval only). Default: put GEMINI_API_KEY in .env.
+#    Fallback: set RETRIEVAL_EXPAND_PROVIDER=ollama, then run `ollama pull llama3.2`
 
 # 4. Run the ingestion pipeline end to end, from the project root
 venv/Scripts/python ingestion/run_pipeline.py            # demo: 30 pages/doc
@@ -123,7 +123,15 @@ venv/Scripts/python ingestion/run_pipeline.py --no-embed # chunks only, no vecto
 venv/Scripts/python ingestion/run_pipeline.py --strict   # Stage 3: review items block docs
 ```
 
- Outputs land in `ingestion_output/` (per-stage JSON reports: routing, prose chunks, extracted tables, quarantine flags, doc metadata, validation, parent store, dedup audit, index manifest) and the Chroma index under `db/chroma_db/`. A committed set of outputs from a previous full run is in `ingestion_output/` for inspection without re-running.
+```bash
+# 5. Retrieval: one query end to end; trace written to retrieval_traces/<query_id>.json
+venv/Scripts/python -m retrieval.cli "<query>" --query-id q0001
+venv/Scripts/python -m retrieval.cli "<query>" --no-llm   # skip Stage 1 expansion
+```
+
+**Memory caveat.** Stage 2 loads BGE-M3 (fp32, ~2.3 GB) to embed the query, and Stage 5 loads the BGE reranker (~2.3 GB); both stay loaded in one process. On the 8 GB laptop, with the browser and editor open, the process crashed with a segfault while loading BGE-M3 on 2026-11-29 (about 1.1 GB free). Run retrieval where about 5 GB is free, or on Kaggle. `RETRIEVAL_RERANKER_ENABLED=0` skips only the reranker.
+
+Outputs land in `ingestion_output/` (per-stage JSON reports: routing, prose chunks, extracted tables, quarantine flags, doc metadata, validation, parent store, dedup audit, index manifest) and the Chroma index under `db/chroma_db/`. Retrieval traces go to `retrieval_traces/`. None of these folders is tracked by git; they came from the Kaggle build's downloaded zip (2026-11-27).
 
  The single-file predecessor (`legacy/ingestion_stage1_2.py`) is kept for reference only — superseded by the `ingestion/` package.
 
@@ -131,8 +139,8 @@ venv/Scripts/python ingestion/run_pipeline.py --strict   # Stage 3: review items
 
 Grounded in the actual gaps found in the audit, in dependency order:
 
-1. **Build the hand-verified test query set first** (single-provision lookups, table/numeric, register-gap, multi-aspect vs. single-aspect control pairs, historical, dual-layer/overlay-conflict, advocacy-vs-primary-law) — the plans make this the prerequisite for both retrieval and evaluation, not the other way around.
-2. **Implement retrieval Stages 1–7** against the dense-only demo index, exactly as [RETRIEVAL_PIPELINE.md](RETRIEVAL_PIPELINE.md) specifies — expansion → fuse → dedup → rerank → parent resolution → overlay labeling, with per-query JSON traces.
+1. **Finish the test query set.** The 8 queries now cover the eight categories in the plans (table/numeric, register-gap, single-provision, multi-aspect and its single-aspect control, historical, dual-layer/overlay, advocacy-vs-primary-law). A human proofread is still pending.
+2. **Run the 8 gold queries through retrieval** and read each trace down to the stage that decides the result. This is blocked on memory: the laptop cannot load BGE-M3 right now (see the memory caveat under Setup).
 3. **Add the evaluation harness** (RAGAS core metrics + the custom metrics RAGAS can't cover + LangSmith trace inspection), with the config-object ablation mechanism — measure every stage, not assume it; validate the RAGAS judge itself on Bangla output before trusting any Bangla ablation row.
 4. **Stand up the sparse half of hybrid search** (BGE-M3 lexical weights in Qdrant named vectors) when dense-only recall on the test set falls short — retrieval code is designed to absorb it with no downstream change.
 5. **Build the generation stage** and resolve the carried-open prompt-design question for dual-labeled overlay-vs-base chunks.
@@ -142,4 +150,4 @@ Grounded in the actual gaps found in the audit, in dependency order:
 
 ## Scope note
 
-**This is a demo and proof-of-pipeline, not production software and not legal advice.** Ingestion is real and working; retrieval is specified; evaluation, generation, and voice are pending. The 2025 amendment ordinance's ratification status is genuinely unresolved and is tracked explicitly in the ingestion metadata (`legal_status: pending_ratification`) so any future generation answers "this is the operative text, and its ratification is pending" — not settled law. Workers facing live disputes should be routed to human/NGO support.
+**This is a demo and proof-of-pipeline, not production software and not legal advice.** Ingestion is real and working; retrieval is built but unevaluated; evaluation, generation, and voice are pending. The amendment overlay's legal status is recorded explicitly in the ingestion metadata (`legal_status`), so any future generation can say which text is operative and whether it is settled law. Workers facing live disputes should be routed to human/NGO support.

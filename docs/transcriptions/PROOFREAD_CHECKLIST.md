@@ -112,3 +112,12 @@ Check each row's five figures and total against the page image. The sums already
 - [x] rmg_minimum_wage_gazette_dec2023_bangla\p007.txt  তফসিল-খ (কর্মচারী) গ্রেড-৪: ১। পিয়ন; ২। কুক; ৩। দারোয়  →  ৬,৯০০/- | ৩,৪৫০/- | ৭৫০/- | ৪৫০/- | ১,২৫০/- | ১২,৮০০/-
 - [x] rmg_minimum_wage_gazette_dec2023_bangla\p008.txt  তফসিল-খ (কর্মচারী) গ্রেড-৪ (চলমান): ৫। গার্ডেনার/ টি বয  →  ৬,৯০০/- | ৩,৪৫০/- | ৭৫০/- | ৪৫০/- | ১,২৫০/- | ১২,৮০০/-
 
+
+## Re-check of the 2026 Act and the RMG notification text (2026-11-29, Claude, not a human)
+
+The items above cover the 2015 gazette pages and the RMG wage-table rows only. The 2026 Amendment Act (47 pages) and the non-table pages of the Dec-2023 notification (conditions, apprentice clauses, worked example, signatures) had not been compared with the page images. On 2026-11-29 every page of both was compared with its rendered image (110 dpi, pdfplumber render), by reading the `.txt` and the image side by side.
+
+- [x] `bangladesh_labour_amendment_act_2026_bangla_gazette/` p001–p047: all 47 pages compared. No discrepancies. Section numbers, quoted text, numbering, and all schedule percentages (Schedule I, Part 2) match. The printer's error in s.73 ("ধারা ২০৭" for 307, p025) and the missing clause (গ) in s.78 (p028) are confirmed on the images and kept verbatim, as the transcript notes say.
+- [x] `rmg_minimum_wage_gazette_dec2023_bangla/` p001–p011: all 11 pages compared. No discrepancies. Schedule-Ka and Schedule-Kha wage rows and totals, apprentice amounts (9,875 and 9,950), conditions 1–17, the worked example (6,700 → 7,035 → 7,386.75), and the effective date match.
+
+Scope limit: this is a visual comparison at 110 dpi. It catches wrong, missing, or added words, numbers, and section numbers. It does not guarantee character-level accuracy in Bangla diacritics. A human reader should still tick these items against the PDF before the transcripts are relied on.

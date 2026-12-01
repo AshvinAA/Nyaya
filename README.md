@@ -43,7 +43,8 @@ The full pipeline is designed across two architecture documents, and each stage 
 |---|---|---|
 | Ingestion (Stages 0–7) | [INGESTION_PIPELINE.md](INGESTION_PIPELINE.md) | **Stages 1–7 implemented end to end** |
 | Retrieval (Stages 1–7 + orchestrator) | [RETRIEVAL_PIPELINE.md](RETRIEVAL_PIPELINE.md) | **Implemented in `retrieval/`; not yet evaluated** |
-| Evaluation (RAGAS + LangSmith + ablation table) | (spec lives inside the two docs above) | **Gold set (8 queries) and filter/gold checks, ablation runner written; no numbers yet** |
+| Generation (grounded answer + deterministic checks) | [`generation/`](generation/) | **Implemented and unit-tested with a fake model; not yet run on the gold set** |
+| Evaluation (RAGAS + LangSmith + ablation table) | (spec lives inside the two docs above) | **Gold set (8 queries), filter/gold checks, grounding checks and ablation runner written; no numbers yet** |
 
 ### Ingestion — what actually runs today
 
@@ -87,10 +88,10 @@ The honest audit, verified against the code and the artifacts of a real run in `
 - **Voice (Bangla ASR/TTS)** — explicitly deferred until the text pipeline is solid and evaluated. Not a stretch goal; a deliberate scope line.
 
 **❌ Not started:**
-- **Generation-side evaluation** — no RAGAS or LangSmith integration, no number/entity-preservation check, no conflict-handling or advocacy-vs-primary-law metrics (these need generated answers), and no judge-model validation for Bangla output. The retrieval side has a harness: `eval/metrics.py` (filter-correctness and gold checks on traces, 18 unit tests in `tests/test_eval_metrics.py`) and `eval/run_ablation.py` (four configs). It has produced no numbers yet, because each run needs about 5 GB of free RAM.
-- Factory/vacancy matching (PostgreSQL structured data), LangGraph orchestration, and the LLM generation stage itself.
+- **Generation-side evaluation (RAGAS / LangSmith)** — not integrated. The deterministic grounding checks exist (`generation/checks.py`: citations, figure and section grounding, abstention, gold checks); the conflict-handling and advocacy-vs-primary-law metrics and judge-model validation for Bangla output do not. The retrieval side has a harness: `eval/metrics.py` (filter-correctness and gold checks on traces, 18 unit tests in `tests/test_eval_metrics.py`) and `eval/run_ablation.py` (four configs). It has produced no numbers yet, because each run needs about 5 GB of free RAM.
+- Factory/vacancy matching (PostgreSQL structured data) and LangGraph orchestration.
 
-**The implemented scope is: PDFs in → validated, structure-preserving, deduplicated, metadata-tagged child chunks + parent store + vector index out (ingestion); and a query in → labelled, parent-resolved context set + JSON trace out (retrieval). No generation, no answers, and no evaluation numbers yet.** Everything described in the problem and solution sections above is the target this pipeline is being built toward, in that order.
+**The implemented scope is: PDFs in → validated, structure-preserving, deduplicated, metadata-tagged child chunks + parent store + vector index out (ingestion); a query in → labelled, parent-resolved context set + JSON trace out (retrieval); and that context set → a grounded, citation-checked answer out (generation, `generation/`). No evaluation numbers yet: the gold-set run is set up for Kaggle (`kaggle/nyaya_build_index.ipynb`, step 6) but has not been run.** Everything described in the problem and solution sections above is the target this pipeline is being built toward, in that order.
 
 ## Tech stack
 
@@ -143,7 +144,7 @@ Grounded in the actual gaps found in the audit, in dependency order:
 2. **Run the 8 gold queries through retrieval** and read each trace down to the stage that decides the result. This is blocked on memory: the laptop cannot load BGE-M3 right now (see the memory caveat under Setup).
 3. **Add the evaluation harness** (RAGAS core metrics + the custom metrics RAGAS can't cover + LangSmith trace inspection), with the config-object ablation mechanism — measure every stage, not assume it; validate the RAGAS judge itself on Bangla output before trusting any Bangla ablation row.
 4. **Stand up the sparse half of hybrid search** (BGE-M3 lexical weights in Qdrant named vectors) when dense-only recall on the test set falls short — retrieval code is designed to absorb it with no downstream change.
-5. **Build the generation stage** and resolve the carried-open prompt-design question for dual-labeled overlay-vs-base chunks.
+5. **Generation stage** — built in `generation/` (prompt, grounding checks, CLI). The dual-layer prompt wording (`SYSTEM_PROMPT` rule 4) still needs gold-set results before it can be judged.
 6. **Hand-consolidate the base text** (Act + ratified amendments) so Stage 0 stops living only in the metadata registry.
 7. **Only then: voice.** Bangla ASR/TTS layered on top of a pipeline that is already independently validated on text — the plan's deliberate deferral, not an oversight.
 8. Factory/vacancy structured matching (PostgreSQL) and the direct-to-HR application path — the part of the concept that removes the dalal's leverage entirely.

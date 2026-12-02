@@ -206,9 +206,20 @@ def mmr_rule_ok(trace: Dict[str, Any]) -> bool:
     return mmr_applied == bool(trace.get("flags", {}).get("multi_aspect"))
 
 
+# Base-section numbers named in gold_section_number, e.g. "45 (overlay s.15); also
+# 27(4)/s.13, 19/s.11": the base section is the number before "(overlay" or before "/s.".
+_GOLD_BASE_RE = re.compile(r"(\d+[A-Za-z]?)(?:\([^)]*\))?\s*(?:\(overlay|/\s*s\.)")
+
+
+def gold_base_sections(row: Dict[str, Any]) -> List[str]:
+    return [m.group(1).upper() for m in _GOLD_BASE_RE.finditer(str(row.get("gold_section_number") or ""))]
+
+
 def dual_layer_check(trace: Dict[str, Any], row: Dict[str, Any]) -> Dict[str, Any]:
-    """Expected dual-layer queries must yield a labelled base/overlay pair whose
-    two sides are both in the final set."""
+    """Expected dual-layer queries must yield a labelled base/overlay pair whose two sides
+    are both in the final set, AND that pair must be the gold primary base section (the first
+    base section named in gold_section_number). Any labelled pair is not enough: an earlier
+    version passed q0007 on base s.1, which the gold set does not ask for."""
     pairs = trace.get("stages", {}).get("7", {}).get("dual_layer_pairs", [])
     final_ids = set(candidates_at(trace, "final"))
     labelled = all(
@@ -216,11 +227,22 @@ def dual_layer_check(trace: Dict[str, Any], row: Dict[str, Any]) -> Dict[str, An
         and p.get("base_chunk_id") in final_ids and p.get("overlay_chunk_id") in final_ids
         for p in pairs
     )
+    gold_bases = gold_base_sections(row)
+    pair_bases = [str(p.get("section_number") or "").upper() for p in pairs]
+    primary = gold_bases[0] if gold_bases else None
+    primary_found = (primary in pair_bases) if primary else None
     if row["dual_layer_expected"]:
-        ok = bool(pairs) and labelled
+        ok = bool(pairs) and labelled and (primary_found is not False)
     else:
         ok = True  # an unexpected pair is recorded, not failed
-    return {"expected": row["dual_layer_expected"], "pairs": len(pairs), "ok": ok}
+    return {
+        "expected": row["dual_layer_expected"],
+        "pairs": len(pairs),
+        "pair_base_sections": pair_bases,
+        "gold_primary_base": primary,
+        "primary_pair_found": primary_found,
+        "ok": ok,
+    }
 
 
 def fallbacks(trace: Dict[str, Any]) -> List[str]:

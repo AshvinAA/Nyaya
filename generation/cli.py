@@ -5,6 +5,7 @@ Retrieve + generate, for one query or for the whole gold set.
     python -m generation.cli --query-id q0002 --lang en
     python -m generation.cli --gold                           # all gold queries
     python -m generation.cli "<free query>" --query-id adhoc1
+    python -m generation.cli --from-traces --gold             # answer from saved retrieval traces
 
 Needs the retrieval dependencies (BGE-M3 for query embedding, the reranker, the
 Chroma index). That is about 5 GB of free RAM, so run it on Kaggle, not on the
@@ -55,6 +56,33 @@ def run_one(query: str, query_id: str, use_llm: bool, llm: Any) -> Dict[str, Any
     return result
 
 
+def run_from_trace(query: str, query_id: str, llm: Any) -> Dict[str, Any]:
+    """Generate from a saved retrieval trace, with no retrieval run.
+
+    This is how the laptop answers the gold set after the Kaggle retrieval run: the
+    trace's final_context_set is the exact context retrieval produced. The trace must
+    have been built for this query text, or the run fails rather than pairing an
+    answer with the wrong context.
+    """
+    from generation.generate import generate
+
+    path = os.path.join(ROOT, "retrieval_traces", "%s.json" % query_id)
+    with open(path, encoding="utf-8") as fh:
+        trace = json.load(fh)
+    if trace.get("original") != query:
+        raise ValueError("trace %s was built for a different query text" % path)
+
+    t0 = time.time()
+    result = generate(query, trace.get("final_context_set") or [], llm)
+    result["query_id"] = query_id
+    result["source"] = "retrieval_trace"
+    result["retrieval_trace"] = os.path.relpath(path, ROOT)
+    result["expansion_source"] = trace.get("expansion_source")
+    result["retrieval_fallbacks"] = trace.get("overall_fallbacks", [])
+    result["timings_s"] = {"generate": round(time.time() - t0, 2)}
+    return result
+
+
 def _save(result: Dict[str, Any]) -> str:
     os.makedirs(OUT_DIR, exist_ok=True)
     path = os.path.join(OUT_DIR, "%s.json" % result["query_id"])
@@ -88,6 +116,8 @@ def main(argv=None) -> int:
                         help="which gold query text to use (default: Bangla)")
     parser.add_argument("--no-llm", action="store_true",
                         help="skip retrieval Stage 1 expansion (the original query is used alone)")
+    parser.add_argument("--from-traces", action="store_true",
+                        help="answer from the saved retrieval_traces/<id>.json context sets (no retrieval)")
     args = parser.parse_args(argv)
 
     from retrieval.stage1_expand import GeminiChat
@@ -112,7 +142,10 @@ def main(argv=None) -> int:
         else:
             text = args.query
         try:
-            result = run_one(text, qid, use_llm=not args.no_llm, llm=llm)
+            if args.from_traces:
+                result = run_from_trace(text, qid, llm)
+            else:
+                result = run_one(text, qid, use_llm=not args.no_llm, llm=llm)
         except Exception as exc:  # one bad query must not stop the gold run
             print("%-6s ERROR  %s: %s" % (qid, type(exc).__name__, exc))
             failures += 1

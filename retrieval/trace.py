@@ -69,6 +69,7 @@ class Trace:
         self._variants: List[str] = []
         self._multi_aspect: bool = False
         self._historical: bool = False
+        self._expansion_source: str = "live"  # "live" or "cache"
         self._stages: Dict[str, Any] = {}
         self._fallbacks: List[Dict[str, Any]] = []
         self._finalized: bool = False
@@ -88,6 +89,12 @@ class Trace:
             raise RuntimeError("trace already finalised")
         self._multi_aspect = bool(multi_aspect)
         self._historical = bool(historical)
+
+    def set_expansion_source(self, source: str) -> None:
+        """Record whether the Stage 1 envelope came from a live model call or the expansion cache."""
+        if self._finalized:
+            raise RuntimeError("trace already finalised")
+        self._expansion_source = source
 
     # -- per-stage records ---------------------------------------------------
 
@@ -138,6 +145,7 @@ class Trace:
             "query_id": self.query_id,
             "original": self.original,
             "variants": list(self._variants),
+            "expansion_source": self._expansion_source,
             "flags": {
                 "multi_aspect": self._multi_aspect,
                 "historical": self._historical,

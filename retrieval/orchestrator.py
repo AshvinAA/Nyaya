@@ -162,6 +162,7 @@ def retrieve(
             }
             t.add_variant(query)
             t.add_fallback(1, "llm_skipped_by_caller", "original query as sole variant")
+            t.set_expansion_source("skipped")
             t.record_stage(
                 1,
                 {

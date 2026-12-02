@@ -70,6 +70,14 @@ EXPAND_OLLAMA_MODEL = "llama3.2"
 # eval item, not an assumption.
 EXPAND_MODEL = EXPAND_GEMINI_MODEL if EXPAND_PROVIDER == "gemini" else EXPAND_OLLAMA_MODEL
 
+# Stage 1 expansion cache (written by retrieval/precompute_expansions.py). A run with this
+# file present uses the cached envelopes and needs no API key; a cache built under a
+# different prompt or model is ignored. RETRIEVAL_EXPAND_CACHE="" disables the cache.
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXPAND_CACHE_PATH = os.environ.get(
+    "RETRIEVAL_EXPAND_CACHE", os.path.join(_REPO_ROOT, "eval", "expansion_cache.json")
+) or None
+
 # Stage 5 reranker: BGE-Reranker-v2-M3 (cross-encoder). NOT yet in
 # requirements.txt — adding it is a separate decision (see TODO below).
 # The reranker scores (original_query, candidate_text) pairs directly; it is

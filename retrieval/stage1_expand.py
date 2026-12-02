@@ -53,6 +53,7 @@
 ============================================================================
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -187,6 +188,7 @@ def expand_query(
     trace: Any,
     model: Any = None,
     n_variants: int = _N_VARIANTS,
+    use_cache: bool = True,
 ) -> Dict[str, Any]:
     """Run Stage 1 multi-query expansion and return the envelope.
 
@@ -215,6 +217,10 @@ def expand_query(
         "historical"   : bool  (flag; False in fallback)
     """
     capped = min(n_variants, cfg.MAX_VARIANTS)
+    if use_cache:
+        cached = _cached_envelope(original, trace, capped)
+        if cached is not None:
+            return cached
     model = model or _default_model()
 
     # Ask the model for the structured envelope.
@@ -251,6 +257,57 @@ def expand_query(
 # ------------------------------------------------------------------
 # Small helpers — model creation, prompting, parsing, fallback
 # ------------------------------------------------------------------
+
+def expansion_fingerprint(n_variants: int = _N_VARIANTS) -> str:
+    """Hash of everything that decides an expansion's content: provider, model, the
+    system prompt, and the user-message template. A cache built under a different
+    fingerprint is ignored, so a prompt or model change cannot serve stale expansions."""
+    capped = min(n_variants, cfg.MAX_VARIANTS)
+    material = "\n".join([
+        str(cfg.EXPAND_PROVIDER), str(cfg.EXPAND_MODEL), _SYSTEM_PROMPT,
+        _user_prompt("{QUERY}", capped),
+    ])
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def _cached_envelope(original: str, trace: Any, capped: int) -> Optional[Dict[str, Any]]:
+    """Return the cached envelope for `original`, or None to run the live model.
+
+    A cache hit is recorded in the trace as expansion_source=cache, with no fallback.
+    A missing, unreadable, or stale cache is never fatal: it logs a warning and the live
+    model runs as normal. A query that is not in the cache also runs live.
+    """
+    path = cfg.EXPAND_CACHE_PATH
+    if not path or not os.path.exists(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as exc:
+        logger.warning("Expansion cache unreadable (%s); running the live model", exc)
+        return None
+    if not isinstance(data, dict) or data.get("fingerprint") != expansion_fingerprint(capped):
+        logger.warning("Expansion cache is stale (prompt or model changed); running the live model")
+        return None
+    entry = (data.get("entries") or {}).get(original)
+    if not isinstance(entry, dict):
+        return None
+    variants = [str(v) for v in (entry.get("variants") or [])][:capped]
+    if not variants:
+        return None
+    envelope = {
+        "original": original,
+        "variants": variants,
+        "multi_aspect": bool(entry.get("multi_aspect", False)),
+        "historical": bool(entry.get("historical", False)),
+    }
+    for variant in variants:
+        trace.add_variant(variant)
+    trace.set_flags(envelope["multi_aspect"], envelope["historical"])
+    trace.set_expansion_source("cache")
+    logger.info("Stage 1 expansion from cache: %d variants", len(variants))
+    return envelope
+
 
 def _default_model() -> Any:
     """Create the default expansion LLM from config.EXPAND_PROVIDER.

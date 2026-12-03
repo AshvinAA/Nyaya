@@ -86,6 +86,7 @@ def rrf_fuse(
 
     if not per_variant_lists:
         record = _empty_record()
+        trace.add_fallback(3, "no_variant_lists", "empty fused pool")
         trace.record_stage(3, record)
         logger.warning("Stage 3: no variant lists to fuse")
         return record

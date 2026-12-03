@@ -58,11 +58,13 @@ TRACE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 # RETRIEVAL_EXPAND_PROVIDER=ollama|gemini.
 EXPAND_PROVIDER = os.environ.get("RETRIEVAL_EXPAND_PROVIDER", "gemini").strip().lower()
 
-# Gemini model id. Checked 2026-11-26: gemini-2.5-flash is retired (404); gemini-3.8-flash
-# and gemini-flash-latest returned 503 (overloaded); gemini-3.6-flash and gemini-3.5-flash
-# answered (~30 s per short call). Free-tier availability changes, so override with
-# RETRIEVAL_EXPAND_GEMINI_MODEL if needed.
-EXPAND_GEMINI_MODEL = os.environ.get("RETRIEVAL_EXPAND_GEMINI_MODEL", "gemini-3.6-flash")
+# Gemini model id. This default must match the model the expansion cache was built with
+# (eval/expansion_cache.json, and the Kaggle notebook): the cache fingerprint includes the
+# model, so a mismatch makes the cache stale and every run goes live. gemini-3.5-flash-lite is
+# that model. gemini-3.6-flash was checked 2026-11-26 and is on the free tier, which ran out of
+# daily quota on 2026-12-02. Free-tier availability changes, so override with
+# RETRIEVAL_EXPAND_GEMINI_MODEL if needed (and rebuild the cache under the new model).
+EXPAND_GEMINI_MODEL = os.environ.get("RETRIEVAL_EXPAND_GEMINI_MODEL", "gemini-3.5-flash-lite")
 EXPAND_GEMINI_TIMEOUT_S = 120
 
 # Local Ollama stand-in (used only when EXPAND_PROVIDER == "ollama").

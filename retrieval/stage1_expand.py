@@ -352,8 +352,8 @@ def _cached_envelope(original: str, trace: Any, capped: int) -> Optional[Dict[st
     envelope = {
         "original": original,
         "variants": variants,
-        "multi_aspect": bool(entry.get("multi_aspect", False)),
-        "historical": bool(entry.get("historical", False)),
+        "multi_aspect": _as_flag(entry.get("multi_aspect", False)),
+        "historical": _as_flag(entry.get("historical", False)),
     }
     for variant in variants:
         trace.add_variant(variant)
@@ -474,9 +474,26 @@ def _parse_envelope(
     return {
         "original": original,
         "variants": clean_variants,
-        "multi_aspect": bool(payload.get("multi_aspect", False)),
-        "historical": bool(payload.get("historical", False)),
+        "multi_aspect": _as_flag(payload.get("multi_aspect", False)),
+        "historical": _as_flag(payload.get("historical", False)),
     }
+
+
+def _as_flag(value: Any) -> bool:
+    """Read a Stage 1 flag from the model's JSON as a strict boolean.
+
+    bool("false") is True in Python, so a model that quoted its flags would switch
+    historical on and widen the legal filter. Only JSON true/false, the strings
+    "true"/"false" and the numbers 1/0 are read. Anything else is False, the
+    default-strict value.
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    if isinstance(value, (int, float)):
+        return value == 1
+    return False
 
 
 def _fallback(original: str, trace: Any, reason: str, detail: str) -> None:

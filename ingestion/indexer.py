@@ -83,7 +83,11 @@ def _flat_metadata(c):
 
 def embed_and_index(children, db_dir=DB_DIR, collection_name=COLLECTION,
                     model_name=EMBED_MODEL, batch_size=EMBED_BATCH,
-                    strict_model=False):
+                    strict_model=True):
+    # strict_model=True is the default on purpose. This write deletes the existing
+    # collection before it rebuilds it. A MiniLM fallback would replace the working
+    # 1024-dim BGE-M3 index with 384-dim vectors that BGE-M3 queries cannot read. A
+    # caller must opt in to that fallback (strict_model=False) knowingly.
     # Chroma caps writes per call (derived from segment limits; error text
     # "Batch size of N is greater than max batch size" when exceeded) ->
     # chunk the upsert. 2000 is safely under the cap.

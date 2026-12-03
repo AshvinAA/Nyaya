@@ -28,7 +28,13 @@ def run_turn(
     if not transcript:
         reply, status = REPEAT_PROMPT_BN, "no_speech"
     else:
-        reply, status = answer_fn(transcript), "answered"
+        answer = answer_fn(transcript)
+        # An empty answer cannot be spoken (synthesize refuses empty text), so ask again
+        # instead of failing the call. Status says why, for the log.
+        if answer and answer.strip():
+            reply, status = answer, "answered"
+        else:
+            reply, status = REPEAT_PROMPT_BN, "empty_answer"
     pcm, rate = gemini_audio.synthesize(reply, call=tts_call)
     return {
         "status": status,

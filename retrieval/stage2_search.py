@@ -49,7 +49,6 @@ import time
 from typing import Any, Dict, List, Optional
 
 from retrieval import config as cfg
-from retrieval.registry import dense_search
 
 logger = logging.getLogger("retrieval.stage2")
 
@@ -126,12 +125,15 @@ def hybrid_search(
     multi_aspect = bool(envelope.get("multi_aspect", False))
     retain_vectors = multi_aspect and not cfg.SPARSE_AVAILABLE
 
+    # Search through the registry that was passed in, so a caller (a test, or the eval
+    # harness) can supply its own. Calling the module-level dense_search ignored that.
     per_variant_lists: List[List[Dict[str, Any]]] = []
+    failed_variants: List[Dict[str, str]] = []
     for variant in envelope.get("variants", []):
         if not variant:
             continue
         try:
-            ranked = dense_search(
+            ranked = registry.dense_search(
                 query_text=variant,
                 filter_params=filter_params,
                 k=cfg.SEARCH_PER_LIST_K,
@@ -139,8 +141,10 @@ def hybrid_search(
             )
         except Exception as exc:
             logger.warning("Stage 2 dense_search failed for variant %r: %s", variant, exc)
-            # A single variant failing is a partial degradation — drop that variant's
-            # list and continue with the others (don't hard-fail the whole search).
+            # A single variant failing is a partial degradation: drop that variant's list
+            # and continue with the others. The drop is recorded in the trace, never silent.
+            failed_variants.append({"variant": variant, "error": "%s: %s" % (type(exc).__name__, exc)})
+            trace.add_fallback(2, "variant_search_failed", "variant dropped; other variants kept")
             continue
         per_variant_lists.append(ranked)
 
@@ -149,7 +153,8 @@ def hybrid_search(
         "filter_applied": filter_label,
         "variants": per_variant_lists,
         "dense_vectors_retained": retain_vectors,
-        "fallback_triggered": False,
+        "fallback_triggered": bool(failed_variants),
+        "failed_variants": failed_variants,
         "notes": _notes(filter_label, len(per_variant_lists), retain_vectors),
     }
     logger.info(

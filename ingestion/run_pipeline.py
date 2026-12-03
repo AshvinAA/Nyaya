@@ -120,9 +120,12 @@ def main():
                          "segfaults on the dev laptop's CPU torch; use 32+ on "
                          "a GPU)" % config.EMBED_BATCH)
     ap.add_argument("--strict-embed", action="store_true",
-                    help="fail instead of falling back to MiniLM when the "
-                         "embedding model cannot load (an index built with "
-                         "the fallback cannot be queried with BGE-M3)")
+                    help="accepted for compatibility; failing instead of falling "
+                         "back is now the default")
+    ap.add_argument("--allow-fallback-embed", action="store_true",
+                    help="DANGER: if the embedding model cannot load, build the index "
+                         "with MiniLM instead of failing. This replaces the existing "
+                         "collection, and a MiniLM index cannot be queried with BGE-M3")
     ap.add_argument("--db-dir", default=config.DB_DIR,
                     help="Chroma persistence dir (default: %s)" % config.DB_DIR)
     args = ap.parse_args()
@@ -204,7 +207,7 @@ def main():
             index_manifest = embed_and_index(
                 index_children, db_dir=args.db_dir,
                 model_name=args.embed_model, batch_size=args.embed_batch,
-                strict_model=args.strict_embed)
+                strict_model=not args.allow_fallback_embed)
             print("  indexed %(n_indexed)d children -> %(db_dir)s "
                   "(collection %(collection)s, count %(collection_count)d)"
                   % index_manifest)

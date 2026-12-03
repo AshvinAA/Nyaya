@@ -228,7 +228,7 @@ def optional_mmr(
             "mmr_applied": False,
             "mmr_topk": None,
             "reason_if_skipped": reason,
-            "fallback_triggered": False,
+            "fallback_triggered": True,   # matches the overall_fallbacks entry below
             "notes": _notes(0, reason),
         }
         trace.record_stage("5b", record)

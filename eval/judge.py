@@ -150,6 +150,11 @@ def main(argv=None) -> int:
     parser.add_argument("--only", nargs="*", default=None, help="gold query ids (default: all)")
     args = parser.parse_args(argv)
 
+    # A model must not grade its own answers. Refuse before any request is sent.
+    from generation.cli import GEN_MODEL
+    if args.model == GEN_MODEL:
+        parser.error("the judge must not be the generator model (%s); choose another model" % GEN_MODEL)
+
     try:
         from dotenv import load_dotenv
         load_dotenv(os.path.join(ROOT, ".env"))

@@ -186,7 +186,8 @@ def dense_search(
     List of dicts, one per returned chunk, in rank order (1-based rank attached):
         {
           "chunk_id": str,
-          "score": float,          # cosine similarity (dense)
+          "score": float,          # cosine similarity = 1 - distance (higher = closer)
+          "distance": float,       # Chroma's cosine distance (lower = closer)
           "rank": int,            # 1-based position in this list
           "metadata": dict,       # the stored metadata (filterable fields +
                                   # parent_id, section_path, topic_tags, ...)
@@ -272,9 +273,13 @@ def dense_search(
         vec = embeddings[idx] if idx < len(embeddings) else None
         if cid is None:
             continue
+        # Chroma's cosine space returns a DISTANCE (1 - cosine similarity). Checked against the
+        # stored vectors: distance 0.215777 for a pair whose hand-computed cosine is 0.784222.
+        # The trace's "score" is the similarity, so it reads the right way round.
         entry: Dict[str, Any] = {
             "chunk_id": cid,
-            "score": float(dist) if dist is not None else None,
+            "score": (1.0 - float(dist)) if dist is not None else None,
+            "distance": float(dist) if dist is not None else None,
             "rank": rank,
             "metadata": _unflatten_metadata(meta) if meta else {},
             "text": doc if doc else "",

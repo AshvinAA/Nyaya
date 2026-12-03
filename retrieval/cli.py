@@ -30,6 +30,7 @@ answer is debugged by reading this trace down to the stage that caused it.
 """
 
 import argparse
+import hashlib
 import json
 import logging
 import sys
@@ -153,7 +154,9 @@ def main(argv=None) -> int:
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
-    query_id = args.query_id or "cli_%s" % str(abs(hash(args.query)) % 10_000_000)
+    # Python's hash() of a string changes between processes, so the id would differ on every run.
+    # A digest of the query text is stable: the same query always writes the same trace file.
+    query_id = args.query_id or "cli_" + hashlib.sha1(args.query.encode("utf-8")).hexdigest()[:10]
 
     context_set, trace = retrieve(
         args.query,

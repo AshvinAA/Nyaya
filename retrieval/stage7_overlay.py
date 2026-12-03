@@ -370,7 +370,8 @@ def resolve_overlay(
         "dual_layer_pairs": dual_layer_pairs,
         "labels_applied": labels_applied,
         "fallback_triggered": False,
-        "notes": _notes(len(resolved_context), dual_layer_pairs, elapsed),
+        "dropped": len(resolved_context) - len(final_context_set),
+        "notes": _notes(len(resolved_context), len(final_context_set), dual_layer_pairs, elapsed),
         "base_completion": base_completion,
     }
     trace.record_stage(7, record)
@@ -384,9 +385,8 @@ def resolve_overlay(
     return record
 
 
-def _notes(entries_in: int, pairs: List[Dict[str, Any]], elapsed: float) -> str:
-    """A short human-readable note about what Stage 7 did, for the trace."""
-    return (
-        "entries_in=%d dual_layer_pairs=%d dropped=0 (never drop a side) elapsed=%.3fs"
-        % (entries_in, len(pairs), elapsed)
-    )
+def _notes(entries_in: int, entries_out: int, pairs: List[Dict[str, Any]], elapsed: float) -> str:
+    """A short human-readable note about what Stage 7 did, for the trace. `dropped` is
+    COUNTED, not assumed: by design it is 0 (Stage 7 never drops a side of a pair)."""
+    return "entries_in=%d entries_out=%d dual_layer_pairs=%d dropped=%d elapsed=%.3fs" % (
+        entries_in, entries_out, len(pairs), entries_in - entries_out, elapsed)

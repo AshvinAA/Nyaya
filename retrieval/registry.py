@@ -27,7 +27,7 @@
  do not change.
 
  Verified against the real index in this checkout:
-   - Chroma collection `nyaya_children` (db/chroma_db) exists with 170 chunks.
+   - Chroma collection `nyaya_children` (db/chroma_db) holds 6,980 child chunks (Kaggle build).
    - Every chunk carries a non-null parent_id (so Stage 6's "parent missing"
      path is a bug alarm, not a normal case — but we still handle it loudly).
    - Metadata fields are flat scalars (str/int/float/bool); lists were joined to
@@ -35,9 +35,8 @@
      them back where needed (e.g. topic_tags).
    - section_path uses a non-ASCII separator stored by Chroma; we normalise it
      when reading for overlap checks.
-   - parent_store.json is NOT present in this checkout (ingestion has not been
-     re-run here). resolve_parent / parent_store loading therefore fail loudly
-     until ingestion is re-run — this is expected, not a bug in this file.
+   - parent_store.json is written by ingestion Stage 4 into ingestion_output/. If it
+     is missing, resolve_parent / parent_store fail loudly (never silently).
 ============================================================================
 """
 
@@ -95,10 +94,9 @@ def bge_m3_embedding_function() -> embedding_functions.SentenceTransformerEmbedd
         )
     return _bge_m3_ef
 
-# Lazy parent-store dict — loaded once from ingestion_output/parent_store.json
-# and cached. NOT present in this checkout until ingestion is re-run.
+# Lazy parent-store dict — loaded once from ingestion_output/parent_store.json and cached.
 _parent_store: Optional[Dict[str, Any]] = None
-_parent_store_path: str = ic.OUT_DIR + "/" + "parent_store.json"
+_parent_store_path: str = rcfg.PARENT_STORE_PATH   # one setting, shared with the config
 
 
 def chroma_client() -> chromadb.PersistentClient:
@@ -440,8 +438,12 @@ def chunk_document(chunk_id: str) -> str:
     """
     col = chroma_collection()
     result = col.get(ids=[chunk_id], include=["documents"])
-    docs = result.get("documents", [[]])[0] if result.get("documents") else []
-    return docs[0] if docs else ""
+    # collection.get() returns a FLAT list of documents (one per id), unlike query(),
+    # which returns a list of lists. Indexing the flat list with [0] twice used to
+    # return the first CHARACTER of the text, which silently broke Stage 4 dedup and
+    # the Stage 5 reranker (they scored "|" or "1" instead of the chunk).
+    docs = result.get("documents") or []
+    return docs[0] if docs and docs[0] else ""
 
 
 # ---------------------------------------------------------------------------

@@ -96,6 +96,16 @@ def _load_existing(path: str) -> Optional[Dict[str, Any]]:
     return data if isinstance(data, dict) else None
 
 
+def pending_queries(queries: List[Tuple[str, str]], existing: Optional[Dict[str, Any]]) -> List[Tuple[str, str]]:
+    """Queries that still need a live expansion. A cached entry is kept only when it was made
+    under the CURRENT fingerprint; anything else is recomputed. Spending quota again on an
+    expansion that is already cached would waste the daily cap."""
+    if not existing or existing.get("fingerprint") != s1.expansion_fingerprint():
+        return list(queries)
+    have = existing.get("entries") or {}
+    return [(qid, text) for qid, text in queries if text not in have]
+
+
 def merge_documents(existing: Optional[Dict[str, Any]], new: Dict[str, Any]) -> Dict[str, Any]:
     """Merge new expansions into an existing cache.
 
@@ -133,15 +143,22 @@ def main(argv=None) -> int:
     parser.add_argument("--queries", default=GOLD_PATH, help="JSON list of gold rows")
     parser.add_argument("--langs", default="bn,en", help="comma list: bn, en (default both)")
     parser.add_argument("--out", default=DEFAULT_OUT)
+    parser.add_argument("--recompute", action="store_true",
+                        help="recompute every query, even those already cached (spends quota)")
     args = parser.parse_args(argv)
 
     langs = [x.strip() for x in args.langs.split(",") if x.strip()]
     queries = gold_queries(args.queries, langs)
-    document, failures = build_cache(queries)
+    existing = None if args.recompute else _load_existing(args.out)
+    pending = pending_queries(queries, existing)
+    kept = len(queries) - len(pending)
+    if kept:
+        print("%d expansion(s) already cached under the current fingerprint; computing %d" % (kept, len(pending)))
+    document, failures = build_cache(pending)
 
     message = save_cache(args.out, document)
     print("%s (%d of %d requested expansions succeeded; %s, %s)" % (
-        message, document["n_entries"], len(queries), document["provider"], document["model"]))
+        message, document["n_entries"], len(pending), document["provider"], document["model"]))
     for qid in sorted(failures):
         print("  NOT CACHED %s: %s" % (qid, ", ".join(failures[qid])))
     return 0 if not failures else 1

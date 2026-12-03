@@ -153,16 +153,7 @@ def _empty_record() -> Dict[str, Any]:
 
 def _notes(n_lists: int, pool_size: int, elapsed: float) -> str:
     """A short human-readable note about what Stage 3 did, for the trace."""
-    return (
-        "lists="
-        + str(n_lists)
-        + " fused_pool="
-        + str(pool_size)
-        + " k="
-        + str(cfg.RRF_K)
-        + " elapsed=%.3fs"
-        + str(round(elapsed, 3))
-    )
+    return "lists=%d fused_pool=%d k=%d elapsed=%.3fs" % (n_lists, pool_size, cfg.RRF_K, elapsed)
 
 
 # ------------------------------------------------------------------

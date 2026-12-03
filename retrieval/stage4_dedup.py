@@ -401,7 +401,9 @@ def retrieval_dedup(
                         winner, loser = a, b
                     else:
                         winner, loser = b, a
-                dropped.add(fused_pool.index(loser))
+                # Drop by POSITION. list.index() matches by dict equality, so two entries
+                # with equal contents could drop the wrong one.
+                dropped.add(j if loser is b else i)
                 collapsed_pairs.append(
                     {
                         "winner_id": winner["chunk_id"],

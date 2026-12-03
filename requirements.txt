@@ -2,35 +2,34 @@
 # Nyaya - project dependencies
 #
 # Install with:
-#     pip install -r requirements.txt
-# (in the project venv:  venv/Scripts/python -m pip install -r requirements.txt)
+#     python -m pip install -r requirements.txt
 #
-# Versions are pinned to the exact set the project was built and tested with.
+# Pins are the versions that produced the results on record:
+#   - the 2026-12-02 Kaggle index build and gold run: sentence-transformers 5.7.0,
+#     chromadb 1.5.9, scikit-learn 1.6.1 (torch 2.11, CUDA, not pinned here: it is
+#     platform-specific and comes with sentence-transformers);
+#   - the laptop test suite: numpy 2.3.4, python-dotenv 1.2.2, ollama 0.6.3, pdfplumber
+#     0.11.10, langsmith 0.16.6.
+# Only packages the code actually imports are listed. The BGE-M3 and BGE-reranker models
+# are Hugging Face hub downloads, not pip packages.
 # =============================================================================
 
-# --- LangChain stack ---------------------------------------------------------
-langchain-community==0.4.2        # loaders, retrievers, community integrations
-langchain-text-splitters==1.1.2   # token-based splitting (Stage 2a fallback path)
-langchain-openai==1.6.2           # OpenAI chat + embeddings wrappers
-langchain-chroma==1.1.0           # Chroma vector store (pulls chromadb itself)
-langchain-huggingface==1.2.2      # local HF embeddings (e.g. BGE-M3)
-langchain-ollama==1.1.0           # LangChain wrapper for local Ollama chat models
+# --- Dense index and retrieval (retrieval/registry.py, ingestion/indexer.py) --------
+chromadb==1.5.9                   # the Chroma collection nyaya_children (dense read/write)
+sentence-transformers==5.7.0      # BGE-M3 embeddings, the BGE reranker, the MiniLM dedup scorer
+numpy==2.3.4                      # vector maths in dedup and MMR
 
-# --- Local model serving -------------------------------------------------------
-ollama==0.6.2                     # Python client for a local Ollama server
-# NOTE: "llama3.2" is NOT a pip package (the old requirements.txt had a typo,
-# "llamma3.2"). It is an Ollama *model* - install it with:
-#     ollama pull llama3.2
+# --- Ingestion helpers ----------------------------------------------------------------
+scikit-learn==1.6.1               # character n-gram TF-IDF for Bangla near-duplicate scoring
+pdfplumber==0.11.10               # text extraction and table detection (ingestion/page_router.py)
 
-# --- Embeddings / sentence models ----------------------------------------------
-sentence-transformers==6.0.1      # HuggingFace sentence encoders (pulls torch)
-# NOTE: retrieval Stage 5 uses BAAI/bge-reranker-v2-m3 (a CrossEncoder from this
-# same library). It is NOT a pip package — it's a HuggingFace hub model that
-# sentence-transformers downloads on first load (see retrieval/config.py:
-# RERANKER_MODEL + the fallback note in retrieval/stage5_rerank.py).
+# --- Local and hosted LLM clients -----------------------------------------------------
+langchain-ollama==1.1.0           # optional Ollama fallback for Stage 1 (imported lazily)
+ollama==0.6.3                     # Python client for a local Ollama server
+# Gemini is called over HTTP by retrieval/stage1_expand.py (GeminiChat): no SDK needed.
 
-# --- PDF ingestion (ingestion/ package: page_router, table_extractor) ----------
-pdfplumber==0.11.10               # text extraction + table detection/extraction
+# --- Evaluation and tracing -----------------------------------------------------------
+langsmith==0.16.6                 # LangSmith tracing and experiments (eval/langsmith_experiment.py)
 
-# --- Misc -----------------------------------------------------------------------
-python-dotenv==1.2.3              # loads .env files (API keys, endpoints)
+# --- Configuration --------------------------------------------------------------------
+python-dotenv==1.2.2              # loads .env (GEMINI_API_KEY, LANGSMITH_API_KEY)

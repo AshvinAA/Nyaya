@@ -8,7 +8,7 @@
  Each query variant runs against the BGE-M3 index using both dense and sparse
  representations (sparse per the upgrade path; dense-only until then).
 
- METADATA FILTERING HAPPENS HERE, NOT AS AN AFTERNOOTH. The index already
+ METADATA FILTERING HAPPENS HERE, NOT AS AN AFTERTHOUGHT. The index already
  contains only chunks that passed the ingestion gate (retrievable=true, no
  front matter, no demoted duplicates), so the filter below is the ENTIRE
  applicability control:
@@ -138,9 +138,7 @@ def hybrid_search(
                 retain_vectors=retain_vectors,
             )
         except Exception as exc:
-            logger.warning(
-                "Stage 2 dense_search failed for variant %d: %s", len(per_variant_lists), exc
-            )
+            logger.warning("Stage 2 dense_search failed for variant %r: %s", variant, exc)
             # A single variant failing is a partial degradation — drop that variant's
             # list and continue with the others (don't hard-fail the whole search).
             continue

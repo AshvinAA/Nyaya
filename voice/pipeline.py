@@ -1,0 +1,39 @@
+"""
+One spoken turn: a worker's recording in, a spoken reply out.
+
+  1. transcribe the recording (Bangla),
+  2. if there is no intelligible speech, reply with a request to repeat (no legal answer is
+     given for words that were not heard),
+  3. otherwise call answer_fn(transcript): the retrieval and generation pipeline, which must run
+     where the embedding models fit (Kaggle, or a machine with about 5 GB free),
+  4. speak the reply and return it as WAV.
+"""
+
+from typing import Any, Callable, Dict, Optional
+
+from voice import gemini_audio
+
+# Spoken when nothing intelligible was heard. Bangla wording needs a native-speaker check before use.
+REPEAT_PROMPT_BN = "দুঃখিত, আমি ভালোভাবে শুনতে পাইনি। অনুগ্রহ করে আবার বলুন।"
+
+
+def run_turn(
+    audio: bytes,
+    mime_type: str,
+    answer_fn: Callable[[str], str],
+    asr_call: Optional[Callable] = None,
+    tts_call: Optional[Callable] = None,
+) -> Dict[str, Any]:
+    transcript = gemini_audio.transcribe(audio, mime_type, call=asr_call)
+    if not transcript:
+        reply, status = REPEAT_PROMPT_BN, "no_speech"
+    else:
+        reply, status = answer_fn(transcript), "answered"
+    pcm, rate = gemini_audio.synthesize(reply, call=tts_call)
+    return {
+        "status": status,
+        "transcript": transcript,
+        "reply": reply,
+        "wav": gemini_audio.pcm_to_wav(pcm, rate),
+        "rate": rate,
+    }

@@ -21,7 +21,7 @@
  rather than rewriting stage logic.
 
  Verified against the real index in this checkout:
-   - collection: nyaya_children (db/chroma_db), 170 chunks, cosine space.
+   - collection: nyaya_children (db/chroma_db), 6,980 child chunks (Kaggle build, 2026-12-02), cosine space.
    - metadata fields are flat scalars in Chroma; we reuse ingestion's
      FILTERABLE_FIELDS for the where-filter document.
 ============================================================================
@@ -36,9 +36,11 @@
 # Already in .gitignore as retrieval_traces/.
 import os
 
-# Where per-query JSON traces are written (one file per query).
-# Already in .gitignore as retrieval_traces/.
-TRACE_DIR = "retrieval_traces"
+from ingestion import config as _icfg  # the one source of truth for the ingestion output folder
+
+# Where per-query JSON traces are written (one file per query). Anchored at the project root:
+# a relative path wrote traces wherever the process happened to run.
+TRACE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "retrieval_traces")
 
 # ---------------------------------------------------------------------------
 # Runtime / model selection (tunable — not a given)
@@ -78,8 +80,8 @@ EXPAND_CACHE_PATH = os.environ.get(
     "RETRIEVAL_EXPAND_CACHE", os.path.join(_REPO_ROOT, "eval", "expansion_cache.json")
 ) or None
 
-# Stage 5 reranker: BGE-Reranker-v2-M3 (cross-encoder). NOT yet in
-# requirements.txt — adding it is a separate decision (see TODO below).
+# Stage 5 reranker: BGE-Reranker-v2-M3 (cross-encoder), loaded through
+# sentence-transformers from the HuggingFace hub (see requirements.txt).
 # The reranker scores (original_query, candidate_text) pairs directly; it is
 # the pipeline's CPU bottleneck on CPU, which is why the fused pool is capped
 # at ~30 before it (Stage 4 / config.FUSED_POOL_CAP).
@@ -111,7 +113,6 @@ MAX_VARIANTS = 3          # LLM rewrites into 2-3 formal-register variants
 # run with the original query as the sole variant, all flags false.
 # The filter stays default-STRICT — never widen legality filters on a
 # degraded run. Logged in the trace, never silent.
-EXPAND_FALLBACK_VARIANTS = ("<original query used as sole variant>",)
 
 # Reserved field in the envelope for future ASR transcript-cleanup signals.
 # Deliberately absent now (RETRIEVAL_PIPELINE.md Flagged follow-ups).
@@ -222,7 +223,7 @@ PARENT_TOKEN_BUDGET = 4000   # TODO: tune against target LLM context window
 # keyed by the same IDs the child index points at. Path is relative to the
 # project root (the orchestrator is run from the project root, like
 # ingestion/run_pipeline.py).
-PARENT_STORE_PATH = "ingestion_output/parent_store.json"   # TODO: confirm path
+PARENT_STORE_PATH = os.path.join(_icfg.OUT_DIR, "parent_store.json")   # the same folder ingestion writes
 
 # Table parent = full structured table_json (the LLM reasons over clean
 # row/column data, never the flattened summary that got embedded).
@@ -293,9 +294,6 @@ def overlay_label_pair(overlay_legal_status):
 # ablations from the per-stage lists) and the only way to debug a wrong answer
 # down to the stage that caused it.
 
-# TODO: add retrieval-specific dependencies to requirements.txt:
-#   - langchain-ollama / ollama (already there for the dev LLM stand-in)
-#   - sentence-transformers (already there; BGE-M3 + MiniLM + reranker)
-#   - chromadb / langchain-chroma (already there; dense read path)
-#   - BGE-Reranker-v2-M3 (sentence-transformers hub; NOT yet listed)
-#   - (Qdrant client + named sparse vectors: ONLY when the sparse upgrade lands)
+# Dependencies are listed in requirements.txt. The BGE reranker is a HuggingFace hub model
+# loaded through sentence-transformers (no separate pip package). A Qdrant client is needed
+# only when the sparse upgrade lands (SPARSE_AVAILABLE).

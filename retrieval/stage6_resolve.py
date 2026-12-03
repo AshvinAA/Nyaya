@@ -153,7 +153,7 @@ logger = logging.getLogger("retrieval.stage6")
 
 # Traceable labels attached to every resolved entry (honest, never silent).
 LABEL_PARENT_MISSING = "[bare chunk — parent missing]"
-LABEL_TRUNCATED = "[truncated: parent exceeds token budget]"
+LABEL_OVER_BUDGET = "[over token budget: full text still included]"
 LABEL_SELF_PARENTED = "[self-parented — no broader section context]"
 
 
@@ -321,31 +321,29 @@ def resolve_parents(
             }
         )
 
-    # -- Pass 2: token budgeting (whole parents, overflow labeled loud) --------
-    # Include whole parents until the budget is reached. Never split a parent
-    # mid-section — that would hand the LLM a partial section without telling
-    # it, which is the exact failure parent-child indexing prevents. Overflow
-    # parents are STILL included (never silently dropped) and labeled truncated.
+    # -- Pass 2: token budget (ADVISORY: whole parents, never cut, overflow labelled) --
+    # A parent is never split or cut, and no resolved entry is removed. Removing a
+    # parent could drop one side of a base/overlay pair, which Stage 7 forbids. A
+    # parent that pushes the running total past the budget keeps its FULL text and
+    # gets LABEL_OVER_BUDGET, so generation knows the context is large but complete.
+    # (An earlier version labelled these "truncated" although nothing was cut.)
+    # Over budget is informational, not a fallback: nothing degraded.
     budget = int(cfg.PARENT_TOKEN_BUDGET)
     used = 0
     for entry in resolved:
         if entry["parent_kind"] == "missing":
             continue
         tokens = entry["est_tokens"]
-        if used + tokens > budget and used > 0:
-            entry["truncation_label"] = LABEL_TRUNCATED
-            entry["label"] = (entry["label"] + " " if entry["label"] else "") + LABEL_TRUNCATED
+        if used + tokens > budget:   # this parent is part of an over-budget context
+            entry["over_budget"] = True
+            entry["label"] = (entry["label"] + " " if entry["label"] else "") + LABEL_OVER_BUDGET
             truncation_events.append(
                 {
                     "child_id": entry["child_id"],
-                    "reason": "parent est_tokens=%d exceeds remaining budget (budget=%d, used=%d)"
+                    "reason": "parent est_tokens=%d takes the total past the budget (budget=%d, before=%d); full text kept"
                     % (tokens, budget, used),
                 }
             )
-            # Truncation is a convenience degradation, not a filter failure.
-            trace.add_fallback(6, "parent_truncated", "entry kept with truncation label")
-            fallback_triggered = True
-            continue
         used += tokens
 
     elapsed = time.time() - t0
@@ -353,13 +351,13 @@ def resolve_parents(
         "resolved_context": resolved,
         "parent_ids_fetched": parent_ids,
         "missing_parent_events": missing_events,
-        "truncation_events": truncation_events,
+        "over_budget_events": truncation_events,
         "fallback_triggered": fallback_triggered,
         "notes": _notes(len(topk_children), len(resolved), missing_events, truncation_events, elapsed),
     }
     trace.record_stage(6, record)
     logger.info(
-        "Stage 6: children=%d resolved=%d missing=%d truncated=%d tokens_used=%d elapsed=%.3fs",
+        "Stage 6: children=%d resolved=%d missing=%d over_budget=%d tokens_used=%d elapsed=%.3fs",
         len(topk_children),
         len(resolved),
         len(missing_events),

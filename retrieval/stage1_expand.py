@@ -68,7 +68,34 @@ from retrieval import config as cfg
 logger = logging.getLogger("retrieval.stage1")
 
 _GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-_GEMINI_ATTEMPTS = 3   # total tries for transient 429/503 responses
+_GEMINI_ATTEMPTS = 6            # tries for a transient 503, a short 429, or a network error
+_GEMINI_MAX_WAIT_S = 60         # longest single wait between tries
+_GEMINI_DAILY_QUOTA_S = 120     # a 429 that asks us to wait longer is a quota, not a rate limit
+
+
+class GeminiQuotaExhausted(RuntimeError):
+    """A 429 that will not clear in minutes (the free-tier daily cap). Retrying cannot
+    help, so it is raised at once, with the reset delay in the message."""
+
+
+def _gemini_error_info(raw: str) -> Dict[str, Any]:
+    """Retry delay (seconds) and quota ids from a Gemini error body, when present."""
+    info: Dict[str, Any] = {"retry_s": None, "quota": ""}
+    try:
+        err = json.loads(raw).get("error", {})
+    except (ValueError, AttributeError):
+        return info
+    for detail in err.get("details", []) or []:
+        kind = str(detail.get("@type", ""))
+        if kind.endswith("RetryInfo"):
+            try:
+                info["retry_s"] = float(str(detail.get("retryDelay", "")).rstrip("s"))
+            except ValueError:
+                pass
+        if kind.endswith("QuotaFailure"):
+            for violation in detail.get("violations", []) or []:
+                info["quota"] += " %s %s" % (violation.get("quotaId", ""), violation.get("quotaMetric", ""))
+    return info
 
 
 class _Reply:
@@ -78,14 +105,56 @@ class _Reply:
         self.content = content
 
 
+def gemini_generate(model: str, body: Dict[str, Any], timeout_s: int = 60) -> Dict[str, Any]:
+    """POST one generateContent request and return the parsed JSON payload.
+
+    The one place where every Gemini call (expansion, generation, judge, voice) gets its retry
+    policy: a daily-quota 429 fails at once (GeminiQuotaExhausted), a short 429 waits the
+    server's RetryInfo delay, a 503 backs off, and network errors and timeouts are retried.
+    The key is read from GEMINI_API_KEY (environment, then .env) and is never logged.
+    """
+    key = _gemini_api_key()
+    req = urllib.request.Request(
+        _GEMINI_ENDPOINT.format(model=model),
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-goog-api-key": key},
+        method="POST",
+    )
+    payload = None
+    for attempt in range(_GEMINI_ATTEMPTS):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace")
+            info = _gemini_error_info(raw)
+            retry_s = info["retry_s"]
+            # A daily-quota 429 cannot clear within this run: fail now, say when it resets.
+            if exc.code == 429 and ("PerDay" in info["quota"] or (retry_s or 0) > _GEMINI_DAILY_QUOTA_S):
+                raise GeminiQuotaExhausted(
+                    "Gemini daily quota exhausted for %s; it resets in about %d s"
+                    % (model, int(retry_s or 0))
+                ) from exc
+            # A short 429, or a 503 "high demand", is transient: wait and retry.
+            if exc.code in (429, 503) and attempt + 1 < _GEMINI_ATTEMPTS:
+                time.sleep(min(retry_s or 5 * 2 ** attempt, _GEMINI_MAX_WAIT_S))
+                continue
+            raise RuntimeError("Gemini HTTP %d: %s" % (exc.code, raw[:300])) from exc
+        except (urllib.error.URLError, OSError) as exc:  # network failure or timeout
+            if attempt + 1 < _GEMINI_ATTEMPTS:
+                time.sleep(min(5 * 2 ** attempt, _GEMINI_MAX_WAIT_S))
+                continue
+            raise RuntimeError("Gemini network error: %s" % exc) from exc
+    return payload
+
+
 class GeminiChat:
     """Hosted Gemini chat model with the same .invoke(messages) shape as ChatOllama.
 
-    Uses the REST API via the standard library (no extra dependency). The API key
-    is read from the GEMINI_API_KEY environment variable (a .env file is loaded if
-    python-dotenv is present). A missing key or any HTTP/network error is raised
-    as an exception; expand_query() catches it and records a Stage 1 fallback, so
-    retrieval degrades loudly instead of crashing.
+    Uses the REST API via the standard library (no extra dependency). The key is read from
+    GEMINI_API_KEY (a .env file is loaded if python-dotenv is present). Any failure is raised;
+    expand_query() catches it and records a Stage 1 fallback, so retrieval degrades loudly.
     """
 
     def __init__(self, model: str, timeout_s: int = 60) -> None:
@@ -93,7 +162,6 @@ class GeminiChat:
         self.timeout_s = timeout_s
 
     def invoke(self, messages: List[Dict[str, str]]) -> _Reply:
-        key = _gemini_api_key()
         system_parts = [m["content"] for m in messages if m.get("role") == "system"]
         contents = [
             {"role": "user", "parts": [{"text": m["content"]}]}
@@ -110,27 +178,7 @@ class GeminiChat:
         }
         if system_parts:
             body["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}
-
-        req = urllib.request.Request(
-            _GEMINI_ENDPOINT.format(model=self.model),
-            data=json.dumps(body).encode("utf-8"),
-            headers={"Content-Type": "application/json", "x-goog-api-key": key},
-            method="POST",
-        )
-        payload = None
-        for attempt in range(_GEMINI_ATTEMPTS):
-            try:
-                with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-                    payload = json.loads(resp.read().decode("utf-8"))
-                break
-            except urllib.error.HTTPError as exc:
-                detail = exc.read().decode("utf-8", errors="replace")[:300]
-                # 429 (quota) and 503 (high demand) are transient: back off and retry.
-                if exc.code in (429, 503) and attempt + 1 < _GEMINI_ATTEMPTS:
-                    time.sleep(2 ** (attempt + 1))
-                    continue
-                raise RuntimeError("Gemini HTTP %d: %s" % (exc.code, detail)) from exc
-
+        payload = gemini_generate(self.model, body, self.timeout_s)
         try:
             parts = payload["candidates"][0]["content"]["parts"]
             text = "".join(p.get("text", "") for p in parts)
@@ -157,29 +205,35 @@ _N_VARIANTS = 3
 
 # The system prompt that asks the model to shift toward the corpus's formal
 # legal register. This is where the register-bridging instruction lives.
+# Revised 2026-12-03. The first version kept Bangla questions in Bangla, so every variant was
+# searched against the Bangla gazettes and never against the English Act, which the design
+# requires the expansion to bridge to. It also flagged any question about an amendment as
+# historical. Both are fixed here. The fingerprint changes with this text, so the expansion
+# cache is rebuilt (retrieval/precompute_expansions.py).
 _SYSTEM_PROMPT = (
-    "You are helping build a legal retrieval query for Bangladesh's Labour Act, "
-    "Labour Rules, and wage gazettes.\n\n"
-    "A worker has asked a question in colloquial Bangla (or English). Rewrite the "
-    "question into 2-3 formal, legal-register paraphrases that a retriever could "
-    "match against the official legal text. Use the formal terms the law actually "
-    "uses — for example, use 'recruitment fee' or 'placement charge' rather than "
-    "'dalal wants money', use 'notice of discharge' rather than 'they threw me out', "
-    "use 'overtime' rather than 'extra hours'.\n\n"
+    "You are helping build a legal search query for Bangladesh's labour law. The corpus has two kinds of "
+    "text: the Labour Act 2006 and the Labour Rules 2015, in ENGLISH; and wage gazettes and the 2026 "
+    "amendment, in BANGLA.\n\n"
+    "A worker asks a question in colloquial Bangla (or English). Produce 2-3 search variants that a retriever "
+    "can match against that text. The job is to bridge how the worker speaks and how the law is written:\n"
+    "- Give at least one variant in formal ENGLISH legal register, using the words the Act uses. For example: "
+    "'recruitment fee' or 'placement charge' rather than 'dalal wants money'; 'notice of termination' or "
+    "'discharge' rather than 'they threw me out'; 'overtime' rather than 'extra hours'; 'minimum wage' rather "
+    "than 'pay'.\n"
+    "- If the question is in Bangla, also give at least one variant in formal BANGLA legal register, the wording "
+    "a wage gazette would use (for example 'নিম্নতম মজুরী' for minimum wage).\n\n"
     "Rules:\n"
-    "- Return a JSON object with keys: original, variants (list of 2-3 strings), "
-    "multi_aspect (true/false), historical (true/false).\n"
-    "- Do NOT answer the question. Only produce the paraphrases.\n"
-    "- multi_aspect is true when the question clearly has two or more genuinely "
-    "different things being asked (e.g. a legal question AND a job/hiring question).\n"
-    "- historical is true when the question is explicitly about how the law was in "
-    "the past or about a specific amendment/change over time.\n"
-    "- Keep each variant short (one or two sentences) and in the SAME language as the "
-    "original if it is Bangla; if the original is English, keep variants in English.\n"
-    "- Preserve any numbers, dates, or named entities exactly (factory names, sections, "
-    "amounts).\n"
-    "- If you cannot produce meaningful variants, return the original as the sole "
-    "variant and set both flags to false."
+    "- Return a JSON object with keys: original, variants (list of 2-3 strings), multi_aspect (true/false), "
+    "historical (true/false).\n"
+    "- Do NOT answer the question. Only produce the variants.\n"
+    "- multi_aspect is true only when the question asks for two or more genuinely different things (for example "
+    "a wage question AND an overtime question).\n"
+    "- historical is true ONLY when the question asks what the law said at an EARLIER time, or before a named "
+    "year or date. A question about the latest amendment, or about what changed, is NOT historical.\n"
+    "- Keep each variant to one or two sentences.\n"
+    "- Preserve any numbers, dates, section numbers and named entities exactly.\n"
+    "- If you cannot produce meaningful variants, return the original as the sole variant and set both flags "
+    "to false."
 )
 
 
@@ -390,7 +444,16 @@ def _parse_envelope(
     try:
         payload = json.loads(cleaned)
     except json.JSONDecodeError:
-        return None
+        # The model sometimes echoes the query with a stray backslash-u that is not a valid JSON
+        # escape (seen on 2026-12-03 in the Bangla "original" field). That makes the whole reply
+        # unparseable even though the variants and flags are fine. Escape the stray backslash and
+        # parse once more. Only "original" is echoed; it is not used, and the variants and flags
+        # are checked below as before.
+        repaired = re.sub(r"\\u(?![0-9a-fA-F]{4})", r"\\\\u", cleaned)
+        try:
+            payload = json.loads(repaired)
+        except json.JSONDecodeError:
+            return None
     if not isinstance(payload, dict):
         return None
 
@@ -423,6 +486,8 @@ def _fallback(original: str, trace: Any, reason: str, detail: str) -> None:
     function only records the event so the trace + eval know expansion degraded.
     """
     trace.add_fallback(1, reason, "original query as sole variant")
+    # A fallback must not be labelled as a live expansion in the trace.
+    trace.set_expansion_source("fallback")
     logger.warning("Stage 1 expansion fallback: %s — %s", reason, detail)
 
 

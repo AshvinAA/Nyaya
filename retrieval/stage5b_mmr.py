@@ -159,7 +159,7 @@ def optional_mmr(
     envelope: Dict[str, Any],
     trace: Any,
 ) -> Dict[str, Any]:
-    """Apply MMR to the Stage 5 final top-k — CONDITIONAL on multi_aspect.
+    """Select the final set by MMR over the Stage 5 reranked pool — CONDITIONAL on multi_aspect.
 
     Parameters
     ----------
@@ -269,7 +269,11 @@ def optional_mmr(
     order = list(range(len(final_topk)))   # candidates by current rerank order
     selected: List[int] = [order[0]]
     remaining = list(order[1:])
-    while remaining:
+    # Select up to FINAL_K from the candidate pool. The pool is the Stage 5 reranked pool: MMR
+    # chooses which chunks are kept, so it can add diversity. (It used to reorder the five chunks
+    # Stage 5 had already chosen, so it could never change what reached the final set.)
+    k = int(cfg.FINAL_K)
+    while remaining and len(selected) < k:
         best_idx, best_val = None, None
         for idx in remaining:
             cid = final_topk[idx]["chunk_id"]

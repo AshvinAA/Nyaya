@@ -21,8 +21,13 @@
 # Folders
 # ---------------------------------------------------------------------------
 DOCS_DIR = "docs"                   # folder holding the raw corpus PDFs
-OUT_DIR = "ingestion_output"        # folder where stage outputs are written
-DB_DIR = "db/chroma_db"             # Chroma persistence dir (Stage 7)
+import os as _os
+
+# Anchored at the project root. These were relative paths, so every stage silently depended
+# on the working directory: a run from another folder read or wrote a different database.
+_PROJECT_ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+OUT_DIR = _os.path.join(_PROJECT_ROOT, "ingestion_output")   # folder where stage outputs are written
+DB_DIR = _os.path.join(_PROJECT_ROOT, "db", "chroma_db")     # Chroma persistence dir (Stage 7)
 COLLECTION = "nyaya_children"       # collection of child chunks
 
 # ---------------------------------------------------------------------------

@@ -1,8 +1,89 @@
 {
- "fingerprint": "47e44ee1196e738bf2341eb87034fd17bbc0568e208fe44519b4bf1462f0113e",
+ "fingerprint": "70d54aa60834876538bab7864b8ffcd105f6bfd935c334c135d55e81f887dd5c",
  "provider": "gemini",
- "model": "gemini-3.5-flash",
- "created_utc": "2026-12-01T19:14:30+00:00",
- "n_entries": 0,
- "entries": {}
+ "model": "gemini-3.5-flash-lite",
+ "created_utc": "2026-12-03T07:25:55+00:00",
+ "n_entries": 8,
+ "entries": {
+  "ন্যূনতম মজুরী কত?": {
+   "query_id": "q0001-bn",
+   "variants": [
+    "What is the statutory minimum wage payable to a worker?",
+    "সর্বনিম্ন মজুরী হার কত?",
+    "What are the prescribed minimum rates of wages for workers?"
+   ],
+   "multi_aspect": false,
+   "historical": false
+  },
+  "দালাল কী টাকা চাইলে বলবো?": {
+   "query_id": "q0002-bn",
+   "variants": [
+    "reimbursement of recruitment fee or placement charge demanded by agent or broker",
+    "প্ররোচনা বা দালালের মাধ্যমে চাকরি প্রাপ্তির ক্ষেত্রে কোনো অতিরিক্ত অর্থ বা ফি দাবি করলে তার প্রতিকার",
+    "prohibition of taking any fees or charges for employment by intermediaries or agents"
+   ],
+   "multi_aspect": false,
+   "historical": false
+  },
+  "চাকরি থেকে অব্যাহতি দেওয়া হলে কত দিনের নোটিশ পাবো?": {
+   "query_id": "q0003-bn",
+   "variants": [
+    "What is the statutory notice period required for termination of employment under the Bangladesh Labour Act?",
+    "চাকরি হতে অব্যাহতি বা বরখাস্তের ক্ষেত্রে কত দিনের নোটিশ প্রদান বাধ্যতামূলক?",
+    "Notice of termination of employment and statutory notice period under section 57."
+   ],
+   "multi_aspect": false,
+   "historical": false
+  },
+  "একজন শ্রমিকের মজুরী কত, আর ওভারটাইম কত টাকা?": {
+   "query_id": "q0004-bn",
+   "variants": [
+    "What is the prescribed minimum wage for a worker and what is the statutory rate of payment for overtime work under the Bangladesh Labour Act 2006?",
+    "একজন শ্রমিকের জন্য নির্ধারিত সর্বনিম্ন মজুরী এবং ওভারটাইম বা অতিরিক্ত কাজের মজুরীর আইনি হার কত?",
+    "Minimum wage rates and overtime compensation calculation as per wage gazette and labour rules."
+   ],
+   "multi_aspect": true,
+   "historical": false
+  },
+  "একজন শ্রমিকের মজুরী কত?": {
+   "query_id": "q0005-bn",
+   "variants": [
+    "What is the statutory minimum wage payable to a worker under the Bangladesh Labour Act?",
+    "শ্রমিক ও কর্মচারীদের জন্য প্রযোজ্য সর্বনিম্ন মজুরী বা ন্যূনতম মজুরী হার কত?",
+    "What is the prescribed minimum rate of wages for workers in the relevant industrial sector?"
+   ],
+   "multi_aspect": false,
+   "historical": false
+  },
+  "২০২৬ সালের শ্রম আইন সংশোধনে কী পরিবর্তন হয়েছে?": {
+   "query_id": "q0007-bn",
+   "variants": [
+    "What amendments and modifications were introduced in the Bangladesh Labour Act amendments of 2026?",
+    "২০২৬ সালের বাংলাদেশ শ্রম আইন সংশোধনীর মাধ্যমে প্রবর্তিত পরিবর্তন ও পরিমার্জনসমূহ কী কী?",
+    "Amendments to the Bangladesh Labour Act 2026 scope of changes"
+   ],
+   "multi_aspect": false,
+   "historical": false
+  },
+  "সিটিপি রিপোর্টে বেতন কত বলেছে?": {
+   "query_id": "q0008-bn",
+   "variants": [
+    "What is the wage specified in the CTP report?",
+    "CTP প্রতিবেদনে নির্ধারিত মজুরির পরিমাণ কত?",
+    "Remuneration scale stated in the CTP report"
+   ],
+   "multi_aspect": false,
+   "historical": false
+  },
+  "২০১৮ এর আগে আইনে কী বলা ছিল?": {
+   "query_id": "q0006-bn",
+   "variants": [
+    "What were the provisions of the law prior to 2018?",
+    "২০১ম সালের সংশোধনীর পূর্ববর্তী লেগাল প্রছিসন কি ছিল?",
+    "Legal position and statutory provisions under the Bangladesh Labour Act antecedent to the year 2018."
+   ],
+   "multi_aspect": false,
+   "historical": true
+  }
+ }
 }

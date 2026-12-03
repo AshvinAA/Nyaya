@@ -112,7 +112,7 @@ def retrieve(
         retrieval_traces/<query_id>.json. The final trace dict is returned
         either way.
     use_llm : bool
-        Stage 1 needs the expansion LLM (Ollama). When use_llm=False, Stage 1
+        Stage 1 needs the expansion model (Gemini, or the expansion cache). When use_llm=False, Stage 1
         skips the LLM call and uses fallback envelope semantics (original
         query as sole variant, both flags false) — recorded loudly as a
         Stage 1 fallback. This keeps search-only smoke tests runnable without
@@ -234,7 +234,7 @@ def retrieve(
         # ------------------------------------------------------------------
         t0 = time.time()
         stage5b_record = optional_mmr(
-            stage5_record.get("final_topk", []),
+            stage5_record.get("reranked_pool") or stage5_record.get("final_topk", []),
             _collect_dense_vectors(stage2_record),
             envelope,
             t,

@@ -128,7 +128,6 @@ logger = logging.getLogger("retrieval.stage5")
 # caught in rerank() and degrade to the RRF-order fallback (reranker=
 # "fallback_rrf" in the trace), never a hard pipeline failure.
 _reranker = None
-_reranker_load_failed = False
 
 
 def _load_reranker() -> Any:
@@ -239,6 +238,8 @@ def rerank(
         elapsed = time.time() - t0
         record = {
             "final_topk": final_topk,
+            "reranked_pool": [{"chunk_id": s["chunk_id"], "rerank_score": s["rerank_score"], "rank": i}
+                              for i, s in enumerate(scored, start=1)],
             "reranker": reranker_label,
             "fallback_triggered": fallback_triggered,
             "reason": reason_record,
@@ -292,6 +293,8 @@ def rerank(
     elapsed = time.time() - t0
     record = {
         "final_topk": final_topk,
+        "reranked_pool": [{"chunk_id": s["chunk_id"], "rerank_score": s["rerank_score"], "rank": i}
+                          for i, s in enumerate(scored, start=1)],
         "reranker": reranker_label,
         "fallback_triggered": fallback_triggered,
         "reason": reason,

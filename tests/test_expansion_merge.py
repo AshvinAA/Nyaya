@@ -106,6 +106,18 @@ def test_corrupt_existing_file_is_replaced(tmp):
     check(set(data["entries"]) == {"k"}, "a corrupt file is replaced by the new valid cache")
 
 
+def test_pending_only_missing_queries(tmp):
+    print("incremental: only queries missing from the current-fingerprint cache are pending")
+    current = pre.s1.expansion_fingerprint()
+    existing = doc(current, {"have this": entry("a")})
+    queries = [("q1-bn", "have this"), ("q2-bn", "missing one")]
+    pending = pre.pending_queries(queries, existing)
+    check(pending == [("q2-bn", "missing one")], "a cached query is not recomputed (no quota spent)")
+    check(pre.pending_queries(queries, None) == queries, "no cache means everything is pending")
+    stale = doc("old-fingerprint", {"have this": entry("a")})
+    check(pre.pending_queries(queries, stale) == queries, "a stale cache means everything is pending")
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="nyaya_merge_")
     try:
@@ -115,6 +127,7 @@ def main():
         test_different_fingerprint_replaces(tmp)
         test_missing_file_is_created(tmp)
         test_corrupt_existing_file_is_replaced(tmp)
+        test_pending_only_missing_queries(tmp)
         print("\nALL PASS")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

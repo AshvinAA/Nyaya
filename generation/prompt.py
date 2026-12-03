@@ -7,8 +7,12 @@ stays short and the citation check has one simple form to match. The alias map i
 returned with the prompt so the caller can translate citations back to chunk ids.
 
 The label that retrieval attached to each passage (overlay / base / superseded /
-truncated / parent-missing) is shown to the model verbatim. The system prompt is
-what tells the model how to act on those labels.
+over token budget / parent-missing) is shown to the model verbatim. The system prompt
+is what tells the model how to act on those labels.
+
+An amending Act (an overlay passage) numbers its OWN sections. Its section 15 may amend
+base section 45 of the 2006 Act. So the section numbers a passage may be cited by are the
+base sections it amends, never the overlay's own numbers (see amended_sections_of).
 """
 
 import json
@@ -24,7 +28,7 @@ You are given numbered passages (P1, P2, ...). Each passage has a label describi
 3. Copy figures exactly as they appear in the passage (taka amounts, days, hours, percentages). Do not calculate a new figure unless the passage states the calculation.
 4. Passages labelled as an amendment overlay or pending ratification must be described as such. Passages labelled as superseded or historical must be described as no longer operative. When a base passage and an overlay passage cover the same provision, present both, each with its label. Do not silently pick one.
 5. Passages that are advocacy, proposals, or not in force (for example a CPD proposed wage) must not be presented as the legal wage.
-6. If a passage is labelled truncated, say that the text you have is partial.
+6. A passage labelled "over token budget" still contains its full text. Treat it as complete.
 7. Answer in the same language as the question. Keep section numbers and figures as numerals.
 
 Reply with JSON only, in this shape:
@@ -45,15 +49,36 @@ def _passage_text(entry: Dict[str, Any]) -> str:
     return json.dumps(content, ensure_ascii=False, indent=1)
 
 
-def section_numbers_of(entry: Dict[str, Any]) -> List[str]:
-    """Section numbers a passage is about, from its metadata.
+def amended_sections_of(entry: Dict[str, Any]) -> List[str]:
+    """Base-Act section numbers an overlay passage amends (metadata.amends_section).
 
-    Uses metadata.section_number when present, and the numbers in section_path as a
-    fallback. An overlay passage's section_number is the AMENDING Act's own numbering
-    (see INGESTION_PIPELINE.md, Stage 7), so it is included here too: a citation to
-    it is grounded in the passage even though the number refers to the amending Act.
+    Ingestion stores them as "17", "307A;307B", "*" or "schedule_1" (see
+    ingestion/amendments.py). Only plain section numbers are returned; "*" (a whole-Act
+    word substitution) and schedules name no single section and are left out.
+    """
+    raw = (entry.get("metadata") or {}).get("amends_section") or ""
+    out: List[str] = []
+    for token in str(raw).split(";"):
+        token = token.strip()
+        if re.fullmatch(r"\d+[A-Za-z]?", token) and token not in out:
+            out.append(token)
+    return out
+
+
+def section_numbers_of(entry: Dict[str, Any]) -> List[str]:
+    """Section numbers a passage may be cited by.
+
+    For a base passage: its section_number, plus the "Section N" tokens of its
+    section_path (chapter numbers are Roman and are not read as sections).
+
+    For an overlay passage: ONLY the base sections it amends. The overlay's own
+    section_number and "Section N" tokens belong to the amending Act. Citing them as
+    base-Act sections is exactly the error this check exists to catch (overlay s.15
+    amends base s.45; "section 15" in an answer would name the wrong provision).
     """
     meta = entry.get("metadata") or {}
+    if meta.get("text_layer") == "amendment_overlay":
+        return amended_sections_of(entry)
     found: List[str] = []
     sn = meta.get("section_number")
     if sn not in (None, ""):
@@ -83,6 +108,7 @@ def build_passages(context_set: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 "label": entry.get("label") or "",
                 "text": _passage_text(entry),
                 "section_numbers": section_numbers_of(entry),
+                "is_overlay": (entry.get("metadata") or {}).get("text_layer") == "amendment_overlay",
                 "source_act": (entry.get("metadata") or {}).get("source_act"),
                 "legal_status": (entry.get("metadata") or {}).get("legal_status"),
                 "in_force": (entry.get("metadata") or {}).get("in_force"),
@@ -92,12 +118,18 @@ def build_passages(context_set: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 def user_prompt(query: str, passages: List[Dict[str, Any]]) -> str:
-    """The user turn: the question, then each passage with its label."""
+    """The user turn: the question, then each passage with its label and citable sections."""
     blocks = []
     for p in passages:
         header = "[%s]" % p["alias"]
         if p["label"]:
             header += " label: %s" % p["label"]
+        if p.get("is_overlay"):
+            if p["section_numbers"]:
+                header += (" | amending Act; it amends base section(s) %s"
+                           % ", ".join(p["section_numbers"]))
+            else:
+                header += " | amending Act; it amends no single base section"
         blocks.append("%s\n%s" % (header, p["text"]))
     body = "\n\n".join(blocks) if blocks else "(no passages were retrieved)"
     return "QUESTION:\n%s\n\nPASSAGES:\n%s" % (query, body)

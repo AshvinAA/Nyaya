@@ -159,11 +159,45 @@ def _candidate_text(entry: Dict[str, Any], registry: Any) -> str:
     return ""
 
 
+def _is_bangla_text(text: str) -> bool:
+    """True when the text contains any Bangla-script character (U+0980..U+09FF)."""
+    return any("ঀ" <= ch <= "৿" for ch in text or "")
+
+
+def rerank_queries(
+    original_query: str,
+    variants: Optional[List[str]] = None,
+    mode: Optional[str] = None,
+) -> List[str]:
+    """The query strings each candidate is scored against, per config.RERANK_QUERY_MODE.
+
+    The first entry is always the original query. Duplicates and blanks are dropped.
+      original      -> [original]
+      variants_max  -> [original] + every variant
+      english_max   -> [original] + Latin-script variants, or just [original] when there
+                       are none. (Latin-only, so a Bangla query is not scored twice.)
+    """
+    mode = (mode or cfg.RERANK_QUERY_MODE).strip().lower()
+    queries = [original_query]
+    if mode == "original":
+        return queries
+    pool = [v for v in (variants or []) if v and v.strip()]
+    if mode == "english_max":
+        pool = [v for v in pool if not _is_bangla_text(v)]
+    elif mode != "variants_max":
+        raise ValueError("unknown RERANK_QUERY_MODE %r" % mode)
+    for v in pool:
+        if v not in queries:
+            queries.append(v)
+    return queries
+
+
 def rerank(
     deduped_pool: List[Dict[str, Any]],
     original_query: str,
     trace: Any,
     registry: Any = None,
+    variants: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Cross-encoder re-score the deduped pool against the ORIGINAL query.
 
@@ -172,9 +206,13 @@ def rerank(
     deduped_pool : list of dict
         The Stage 4 deduped pool — entries carry at least {chunk_id, text}.
     original_query : str
-        The ORIGINAL query string from the Stage 1 envelope (NOT a variant).
-        The variants exist to widen the search net; the reranker judges the
-        question the user actually asked. Never score against a variant.
+        The ORIGINAL query string from the Stage 1 envelope. Under the shipped
+        default (config.RERANK_QUERY_MODE == "original") it is the only query the
+        reranker sees: the variants widen the search net, and the reranker judges
+        the question the user asked. The variant modes are measured ablations, see
+        rerank_queries.
+    variants : list of str, optional
+        The Stage 1 variants. Used only by the variant modes.
     trace : Trace
         The in-progress trace. Records the final top-k with rerank scores, the
         reranker used (or the fallback), and any fallback.
@@ -243,19 +281,27 @@ def rerank(
             "reranker": reranker_label,
             "fallback_triggered": fallback_triggered,
             "reason": reason_record,
-            "notes": _notes(len(deduped_pool), len(final_topk), reranker_label, elapsed),
+            "rerank_query_mode": None,
+            "rerank_queries": [],
+            "notes": _notes(len(deduped_pool), len(final_topk), reranker_label, elapsed, "none (reranker off)"),
         }
         trace.record_stage(5, record)
         return record
 
     texts = [_candidate_text(entry, registry) for entry in deduped_pool]
+    queries = rerank_queries(original_query, variants)
+    scored_against = cfg.RERANK_QUERY_MODE
 
     try:
         cross_encoder = _load_reranker()
-        scores = cross_encoder.predict(
-            [(original_query, text) for text in texts],
+        # One pair per (query, candidate). Under "original" this is the shipped behaviour;
+        # under the variant modes each candidate keeps its best score over the queries.
+        flat = [float(s) for s in cross_encoder.predict(
+            [(q, text) for q in queries for text in texts],
             show_progress_bar=False,
-        )
+        )]
+        n = len(texts)
+        scores = [max(flat[qi * n + i] for qi in range(len(queries))) for i in range(n)]
         reranker_label = cfg.RERANKER_MODEL
         fallback_triggered = False
         reason = None
@@ -298,7 +344,11 @@ def rerank(
         "reranker": reranker_label,
         "fallback_triggered": fallback_triggered,
         "reason": reason,
-        "notes": _notes(len(deduped_pool), len(final_topk), reranker_label, elapsed),
+        # The exact query strings each candidate was scored against, so the trace shows
+        # whether a variant mode ran and which variants it used.
+        "rerank_query_mode": scored_against,
+        "rerank_queries": queries if not fallback_triggered else [],
+        "notes": _notes(len(deduped_pool), len(final_topk), reranker_label, elapsed, scored_against),
     }
     trace.record_stage(5, record)
     logger.info(
@@ -311,9 +361,9 @@ def rerank(
     return record
 
 
-def _notes(pool_in: int, final_k: int, reranker: str, elapsed: float) -> str:
+def _notes(pool_in: int, final_k: int, reranker: str, elapsed: float, mode: str = "original") -> str:
     """A short human-readable note about what Stage 5 did, for the trace."""
     return (
-        "pool_in=%d final_topk=%d reranker=%s scored_against=original_query elapsed=%.3fs"
-        % (pool_in, final_k, reranker, elapsed)
+        "pool_in=%d final_topk=%d reranker=%s scored_against=%s elapsed=%.3fs"
+        % (pool_in, final_k, reranker, mode, elapsed)
     )

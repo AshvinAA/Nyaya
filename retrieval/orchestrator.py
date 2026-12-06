@@ -82,7 +82,7 @@ from retrieval.stage4_dedup import retrieval_dedup
 from retrieval.stage5_rerank import rerank
 from retrieval.stage5b_mmr import optional_mmr
 from retrieval.stage6_resolve import resolve_parents
-from retrieval.stage7_overlay import complete_base_pairs, resolve_overlay
+from retrieval.stage7_overlay import complete_base_pairs, complete_overlay_pairs, resolve_overlay
 
 logger = logging.getLogger("retrieval.orchestrator")
 
@@ -176,6 +176,13 @@ def retrieve(
             ran.append("1")
         timings["1"] = round(time.time() - t0, 3)
 
+        # Optional (config.SEARCH_ORIGINAL): search the question as asked as well as the
+        # expansion's variants. The reranker already judges the original; this makes sure it
+        # is also searched. Recorded in the trace as an ordinary variant.
+        if cfg.SEARCH_ORIGINAL and query not in envelope.get("variants", []):
+            envelope["variants"] = [query] + list(envelope.get("variants", []))
+            t.add_variant(query)
+
         # Orchestrator-enforced cross-stage constraint: a degraded expansion
         # (fallback triggered) must NOT widen the filters. Force historical to
         # False when Stage 1 degraded so Stage 2's filter stays default-STRICT.
@@ -225,6 +232,7 @@ def retrieve(
             envelope.get("original", query),
             t,
             registry=registry,
+            variants=envelope.get("variants", []),
         )
         ran.append("5")
         timings["5"] = round(time.time() - t0, 3)
@@ -271,6 +279,13 @@ def retrieve(
         stage6_children, completion_meta, completion_record = complete_base_pairs(
             stage6_children, metadata_by_id, query, registry)
         metadata_by_id.update(completion_meta)
+        # The other direction: a base section retrieved without its amending overlay gets
+        # that overlay, so a superseded rule is never returned unlabelled. Recorded beside
+        # the base-side record in the trace.
+        stage6_children, overlay_meta, overlay_completion_record = complete_overlay_pairs(
+            stage6_children, metadata_by_id, registry)
+        metadata_by_id.update(overlay_meta)
+        completion_record["overlay_completion"] = overlay_completion_record
         for child in stage6_children:
             meta = metadata_by_id.get(child.get("chunk_id"), {})
             child["parent_id"] = meta.get("parent_id")

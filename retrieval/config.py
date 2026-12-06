@@ -100,6 +100,18 @@ RERANKER_MODEL = "BAAI/bge-reranker-v2-m3"
 import os as _os
 RERANKER_ENABLED = _os.environ.get("RETRIEVAL_RERANKER_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
 
+# Which query text the reranker scores each candidate against. The Bangla question is
+# judged against English chunks, so the English variants from Stage 1 may judge better.
+# Measured, not assumed: the 2026-12-04 gold run had the reranker drop the s.26 notice
+# clause and the historical document, and the ablation (eval/ablation_config.py) compares:
+#   original      score against the original query only (the shipped default)
+#   variants_max  per candidate, the max over the original and every Stage 1 variant
+#   english_max   per candidate, the max over the Latin-script variants (original if none)
+RERANK_QUERY_MODE = _os.environ.get("RETRIEVAL_RERANK_QUERY", "original").strip().lower()
+if RERANK_QUERY_MODE not in ("original", "variants_max", "english_max"):
+    raise ValueError("RETRIEVAL_RERANK_QUERY must be original, variants_max or english_max, got %r"
+                     % RERANK_QUERY_MODE)
+
 # Stage 6 / Stage 4 near-dup scorer: can reuse the cached MiniLM from
 # ingestion Stage 6 (already in requirements.txt) for the small fused pool,
 # OR embed the pool with BGE-M3. Do NOT use the cross-encoder here — that's
@@ -184,8 +196,16 @@ RETRIEVAL_NEAR_DUP_THRESHOLD = 0.92   # TODO: tune against test set
 # ---------------------------------------------------------------------------
 # Stage 5 — Reranking
 # ---------------------------------------------------------------------------
-FINAL_K = 5               # final top-k handed to generation (after rerank,
-                          # and after MMR if applied)
+FINAL_K = int(_os.environ.get("RETRIEVAL_FINAL_K", "5"))   # final top-k handed to generation
+                          # (after rerank, and after MMR if applied). Env override for the
+                          # ablation: the 2026-12-04 run showed the wage row at RRF rank 11.
+if FINAL_K < 1:
+    raise ValueError("RETRIEVAL_FINAL_K must be at least 1, got %d" % FINAL_K)
+
+# Search the original query as well as the Stage 1 variants. With expansion on, the variants
+# are the model's rewrites only, so the question as asked is never searched. The design says
+# variants "widen the net", which reads as adding to the original, not replacing it.
+SEARCH_ORIGINAL = _os.environ.get("RETRIEVAL_SEARCH_ORIGINAL", "0").strip().lower() in ("1", "true", "yes", "on")
 
 # Reranker scores against the ORIGINAL query (not the expanded variants).
 # The variants exist to widen the net; the reranker judges relevance to what
@@ -252,6 +272,13 @@ LABEL_BASE_OTHER = "[base text — an amendment covers this provision]"
 BASE_ACT_DOC = "bangladesh_labour_act_2006_english_upto_2018"   # the Act overlays amend
 PAIR_COMPLETION_ENABLED = _os.environ.get("RETRIEVAL_PAIR_COMPLETION", "1").strip().lower() not in ("0", "false", "no", "off")
 PAIR_COMPLETION_MAX = 3          # cap on extra base sections added per query
+
+# Overlay completion, the other direction. When a base section is retrieved and the
+# amendment that changes it is not, the amendment is pulled in so the pair is labelled.
+# Without this, a query that hits base s.45 alone would state the 8-week rule as current
+# law. Same rule as above: it only adds, never removes.
+OVERLAY_COMPLETION_ENABLED = _os.environ.get("RETRIEVAL_OVERLAY_COMPLETION", "1").strip().lower() not in ("0", "false", "no", "off")
+OVERLAY_COMPLETION_MAX = 5       # cap on base sections checked for an amending overlay per query
 
 
 def overlay_label_pair(overlay_legal_status):

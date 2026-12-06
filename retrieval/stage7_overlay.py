@@ -221,6 +221,76 @@ def complete_base_pairs(
     return children, added_meta, record
 
 
+def complete_overlay_pairs(
+    children: List[Dict[str, Any]],
+    metadata_by_id: Dict[str, Dict[str, Any]],
+    registry: Any,
+) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]], Dict[str, Any]]:
+    """Pull in the amending overlay for each base section retrieved without one.
+
+    Runs after complete_base_pairs, which only walks overlay -> base. Without this
+    direction, a query that retrieves base s.45 but not the 2026 Act's s.15 (which
+    amends it) returns the 2006 eight-week rule with no label, and Stage 7 pairs
+    nothing. Every in-force overlay chunk that amends the section is added, so a
+    provision split across sub-sections is labelled in full. Nothing is removed.
+
+    Returns (children, metadata for the added chunks, record for the trace).
+    """
+    record: Dict[str, Any] = {
+        "enabled": cfg.OVERLAY_COMPLETION_ENABLED,
+        "base_sections_seen": 0,
+        "added": [],
+        "no_amending_overlay": [],
+        "skipped": [],
+    }
+    if not cfg.OVERLAY_COMPLETION_ENABLED:
+        return children, {}, record
+
+    # Base sections that an overlay already present in the set amends: nothing to add.
+    covered = set()
+    present_ids = set()
+    for ch in children:
+        cid = ch.get("chunk_id")
+        present_ids.add(cid)
+        meta = metadata_by_id.get(cid, {}) or {}
+        if text_layer_of(meta) == "amendment_overlay":
+            covered.update(amends_sections_of(meta))
+
+    wanted: List[Tuple[str, str]] = []   # (base section number, base chunk that needs it)
+    seen = set()
+    for ch in children:
+        cid = ch.get("chunk_id")
+        meta = metadata_by_id.get(cid, {}) or {}
+        if text_layer_of(meta) != "consolidated_base":
+            continue
+        sn = section_number_of(meta)
+        if not sn or sn in seen:
+            continue
+        seen.add(sn)
+        record["base_sections_seen"] += 1
+        if sn in covered:
+            continue
+        wanted.append((sn, cid))
+
+    added_meta: Dict[str, Dict[str, Any]] = {}
+    for sn, via in wanted[: cfg.OVERLAY_COMPLETION_MAX]:
+        hits = registry.overlay_children_for_section(sn)
+        if not hits:
+            record["no_amending_overlay"].append(sn)
+            continue
+        for cid, meta in hits:
+            if cid in present_ids:
+                continue
+            children.append({"chunk_id": cid, "rerank_score": 0.0, "rank": None, "completed_for": via})
+            present_ids.add(cid)
+            added_meta[cid] = meta
+            record["added"].append({"chunk_id": cid, "amends_section": sn, "completed_for": via})
+        covered.add(sn)
+    for sn, via in wanted[cfg.OVERLAY_COMPLETION_MAX:]:
+        record["skipped"].append({"section": sn, "via": via, "reason": "over OVERLAY_COMPLETION_MAX"})
+    return children, added_meta, record
+
+
 def resolve_overlay(
     resolved_context: List[Dict[str, Any]],
     trace: Any,

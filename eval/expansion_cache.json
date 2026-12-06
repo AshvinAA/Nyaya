@@ -2,8 +2,8 @@
  "fingerprint": "70d54aa60834876538bab7864b8ffcd105f6bfd935c334c135d55e81f887dd5c",
  "provider": "gemini",
  "model": "gemini-3.5-flash-lite",
- "created_utc": "2026-12-03T07:25:55+00:00",
- "n_entries": 8,
+ "created_utc": "2026-12-03T21:07:27+00:00",
+ "n_entries": 16,
  "entries": {
   "ন্যূনতম মজুরী কত?": {
    "query_id": "q0001-bn",
@@ -84,6 +84,86 @@
    ],
    "multi_aspect": false,
    "historical": true
+  },
+  "What is the minimum wage?": {
+   "query_id": "q0001-en",
+   "variants": [
+    "minimum wage rate",
+    "schedule of minimum rates of wages",
+    "minimum wages for workers employed in establishments"
+   ],
+   "multi_aspect": false,
+   "historical": false
+  },
+  "What do I say when the middleman asks for money to submit my application?": {
+   "query_id": "q0002-en",
+   "variants": [
+    "Prohibition of recruitment fee or placement charge demanded by intermediaries during employment application submission under the Bangladesh Labour Act.",
+    "Unlawful extraction of money or fees by employment agents or brokers for processing job applications.",
+    "Legal restrictions on middlemen or third-party agents soliciting remuneration for recruitment services."
+   ],
+   "multi_aspect": false,
+   "historical": false
+  },
+  "How many days' notice do I get if I'm discharged?": {
+   "query_id": "q0003-en",
+   "variants": [
+    "What is the statutory notice period required for termination of employment by discharge under the Bangladesh Labour Act?",
+    "termination of service notice period discharge",
+    "Employment termination notice requirements and discharge procedures in accordance with labour legislation."
+   ],
+   "multi_aspect": false,
+   "historical": false
+  },
+  "How much is a worker paid, and how much is overtime?": {
+   "query_id": "q0004-en",
+   "variants": [
+    "What is the statutory minimum wage rate and the calculated rate of remuneration for overtime work?",
+    "determination of minimum rates of wages and overtime compensation under the Bangladesh Labour Act",
+    "মজুরী হার এবং অতিরিক্ত কাজের জন্য ওভারটাইম মজুরির হার নির্ধারণ"
+   ],
+   "multi_aspect": true,
+   "historical": false
+  },
+  "How much is a worker paid?": {
+   "query_id": "q0005-en",
+   "variants": [
+    "What is the statutory minimum wage payable to a worker under the Bangladesh Labour Act?",
+    "worker wage rate minimum remuneration wage board gazette",
+    "How is the rate of wages calculated and paid to a worker for employment?"
+   ],
+   "multi_aspect": false,
+   "historical": false
+  },
+  "What did the law say before 2018?": {
+   "query_id": "q0006-en",
+   "variants": [
+    "What were the provisions of the Bangladesh Labour Act prior to the year 2018?",
+    "What was the statutory position under the labour legislation antecedent to 2018?",
+    "2018 সালের পূর্বে শ্রম আইনের বিধানসমূহ কী ছিল?"
+   ],
+   "multi_aspect": false,
+   "historical": true
+  },
+  "What changed in the 2026 Labour Act amendment?": {
+   "query_id": "q0007-en",
+   "variants": [
+    "Bangladesh Labour Act 2006 amendment 2026 comparative analysis of statutory modifications",
+    "amendments introduced in the Bangladesh Labour Act by the 2026 amendment act",
+    "বাংলাদেশ শ্রম আইন ২০০৬ এর ২০২৬ সালের সংশোধনীর মাধ্যমে আনীত পরিবর্তনসমূহ"
+   ],
+   "multi_aspect": false,
+   "historical": false
+  },
+  "What wage does the CPD report say?": {
+   "query_id": "q0008-en",
+   "variants": [
+    "What are the minimum wage recommendations stated in the Centre for Policy Dialogue (CPD) report?",
+    "Centre for Policy Dialogue wage assessment and recommended pay structure for workers",
+    "সিপিডি (CPD) রিপোর্ট অনুযায়ী প্রস্তাবিত নিম্নতম মজুরি এবং বেতন কাঠামো কত?"
+   ],
+   "multi_aspect": false,
+   "historical": false
   }
  }
 }

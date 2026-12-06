@@ -569,6 +569,35 @@ def base_children_for_section(
     return [(cid, _unflatten_metadata(m or {})) for cid, m in zip(ids, metas)]
 
 
+def overlay_children_for_section(section_number: str) -> List[Tuple[str, Dict[str, Any]]]:
+    """Every in-force, non-superseded overlay child that amends one base section.
+
+    Used by Stage 7 overlay completion (base -> overlay): when a base section is
+    retrieved, the amendment that changes it must be retrieved with it, or the
+    base text reads as current law.
+
+    Chroma's where-filter cannot match a value inside a ';'-joined string such as
+    "307A;307B", so the overlay chunks are fetched by text_layer and matched here
+    with amends_sections_of, the same rule same_provision uses. The two cannot
+    disagree. The overlay set is small (a few hundred chunks), so no ranking is
+    needed: every amending chunk is returned, in index order.
+    """
+    col = chroma_collection()
+    res = col.get(where={"text_layer": "amendment_overlay"}, include=["metadatas"])
+    ids = res.get("ids") or []
+    metas = res.get("metadatas") or []
+    wanted = str(section_number)
+    out: List[Tuple[str, Dict[str, Any]]] = []
+    for cid, m in zip(ids, metas):
+        meta = _unflatten_metadata(m or {})
+        if wanted not in amends_sections_of(meta):
+            continue
+        if meta.get("in_force") is not True or meta.get("legal_status") == "superseded":
+            continue
+        out.append((cid, meta))
+    return out
+
+
 def chunk_metadata_batch(chunk_ids: List[str]) -> Dict[str, Optional[Dict[str, Any]]]:
     """Return {chunk_id: metadata_or_None} for a batch of chunk_ids.
 

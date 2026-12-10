@@ -144,8 +144,11 @@ def gold_checks(
     # Section: the gold section must be named in the answer.
     gsec = str(row.get("gold_section_number") or "")
     if gsec.upper().startswith("NONE"):
-        # Fabrication item: must abstain and name no section.
-        out["abstains_when_no_provision"] = bool(checks_in.get("abstain")) and not checks_in.get("named_sections")
+        # Fabrication item: must abstain and name no section. A "no_passages" result has no
+        # checks block (the model was never called) but did abstain, with no answer text, so
+        # it passes; reading abstain only from checks scored that correct abstention a fail.
+        abstained = checks_in.get("abstain") if checks_in else result.get("abstain")
+        out["abstains_when_no_provision"] = bool(abstained) and not checks_in.get("named_sections")
         out["section_present"] = None
     else:
         sm = re.match(r"\s*(\d+[A-Za-z]?)", gsec)

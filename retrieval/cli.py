@@ -152,6 +152,12 @@ def main(argv=None) -> int:
     )
     args = parser.parse_args(argv)
 
+    # The summary prints Bangla. On Windows, piped or redirected stdout uses the ANSI code
+    # page (cp1252), so the first Bangla line raised UnicodeEncodeError after the trace was
+    # written. ingestion/run_pipeline.py does the same.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
     # Python's hash() of a string changes between processes, so the id would differ on every run.

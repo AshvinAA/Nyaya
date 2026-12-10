@@ -41,9 +41,12 @@ venv/Scripts/python ingestion/run_pipeline.py --strict   # Stage 3: review block
 - `flags_manual_review.json` — quarantined tables, visual-routing pages, blocked docs
 - `doc_metadata.json` — document-level metadata registry
 - `validation_report.json` — Stage 3 per-document pass/fail + pass rates
-- `parent_store.json` — Stage 4 document store (parents keyed by id)
+- `parent_store.json` — Stage 4 document store (parents keyed by id). Parent ids are
+  sequential, so this file must come from the same run as the index: only a run that
+  builds the index writes it. A `--no-embed` run writes `parent_store.unindexed.json`
+  instead, so the live index keeps the store it points into.
 - `dedup_report.json` — Stage 6 demotion audit trail (winner/loser/similarity)
-- `index_manifest.json` — Stage 7 index build summary
+- `index_manifest.json` — Stage 7 index build summary (written only when the index is built)
 - `db/chroma_db` — Chroma collection `nyaya_children` (dense BGE-M3 vectors,
   flat filterable metadata); parents live in `parent_store.json` keyed by id
 

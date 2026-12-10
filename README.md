@@ -104,7 +104,7 @@ Specified in [RETRIEVAL_PIPELINE.md](RETRIEVAL_PIPELINE.md) and implemented in [
 [`retrieval/orchestrator.py`](retrieval/orchestrator.py) exposes `retrieve(query) -> (context_set, trace)`. [`retrieval/cli.py`](retrieval/cli.py) runs one query and writes its trace to `retrieval_traces/`.
 
 Where the implementation differs from the design document:
-- Stage 1 expansion calls the hosted Gemini API by default, with Ollama (`llama3.2`) as a fallback.
+- Stage 1 expansion calls the hosted Gemini API by default. A local Ollama (`llama3.2`) is the alternative provider (`RETRIEVAL_EXPAND_PROVIDER=ollama`); it is not an automatic fallback. If expansion fails, the original query is searched alone.
 - The index is dense-only Chroma. The planned sparse half (BGE-M3 lexical weights in Qdrant) is not built. The downstream code is designed to take it without change.
 
 ### Cross-lingual design (planned)
@@ -123,7 +123,7 @@ Verified against the code and the artifacts of a real run.
 | **Stage 0: corpus consolidation** | ⚠️ Partial | Exists as a metadata registry only. A hand-consolidated base text (Act + ratified amendments) is not built. |
 | **Retrieval** | 🧪 Built, not evaluated | Expansion, dense search with filters, RRF, dedup, reranking, conditional MMR, parent resolution, overlay/base labelling, and JSON traces. Regression tests in `tests/` pass, but none runs retrieval end to end. |
 | **Generation** | 🧪 Built, not run on gold set | Grounded prompt and deterministic checks in [`generation/`](generation/): citations, figure and section grounding, abstention. Tested with a fake model. |
-| **Evaluation** | 🧪 Harness written, few numbers | Gold set (8 queries), `eval/metrics.py` (18 unit tests), and a four-config ablation runner. |
+| **Evaluation** | 🧪 Harness written, few numbers | Gold set (8 queries), `eval/metrics.py` (18 unit tests), and an ablation runner (11 configs in `eval/ablation_config.py`). |
 | **Voice (Bangla ASR/TTS)** | ⏸ Deferred | A deliberate scope line, not a stretch goal. |
 | **RAGAS / LangSmith** | ❌ Not started | Bangla judge validation is also outstanding. |
 | **Factory matching (PostgreSQL), LangGraph** | ❌ Not started | |
@@ -163,7 +163,7 @@ venv/Scripts/python -m pip install -r requirements.txt
 # 3. Build the index from the project root
 venv/Scripts/python ingestion/run_pipeline.py                 # demo: 30 pages per document
 venv/Scripts/python ingestion/run_pipeline.py --full          # whole corpus
-venv/Scripts/python ingestion/run_pipeline.py --no-embed      # chunks only, no vector DB
+venv/Scripts/python ingestion/run_pipeline.py --no-embed      # chunks only, no vector DB (parent store -> parent_store.unindexed.json)
 venv/Scripts/python ingestion/run_pipeline.py --strict        # review items block documents
 
 # 4. Ask one question; the trace is written to retrieval_traces/<query_id>.json

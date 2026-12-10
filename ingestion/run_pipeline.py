@@ -23,9 +23,13 @@
                             blocked documents / stripped furniture
    doc_metadata.json        document-level metadata registry
    validation_report.json   Stage 3 per-document gate report (pass rates)
-   parent_store.json        Stage 4 document store (parents keyed by id)
+   parent_store.json        Stage 4 document store (parents keyed by id); written
+                            only by a run that also builds the index, because
+                            the two must come from the same run. A run without
+                            an index write (--no-embed) writes
+                            parent_store.unindexed.json instead
    dedup_report.json        Stage 6 demotion audit trail
-   index_manifest.json      Stage 7 index build summary
+   index_manifest.json      Stage 7 index build summary (only when it builds)
 
  Run it (from the project root):
      venv/Scripts/python ingestion/run_pipeline.py            # 30 pages/doc
@@ -131,6 +135,14 @@ def main():
     args = ap.parse_args()
     max_pages = 0 if args.full else args.max_pages
     stages = set(args.stages)                      # e.g. {'1','2','3'}
+    # Stage 5 mints the chunk ids that Stage 6 and 7 key on, and Stage 7 writes each
+    # child's parent_id from Stage 4. Without them, Stage 6 raised KeyError, and Stage 7
+    # deleted the working collection and rebuilt it with no parent ids.
+    if "6" in stages and "5" not in stages:
+        ap.error("--stages: stage 6 needs stage 5 (it mints the chunk ids)")
+    if "7" in stages and not args.no_embed and not {"4", "5"} <= stages:
+        ap.error("--stages: stage 7 needs stages 4 and 5 (parent ids and chunk ids); "
+                 "use --no-embed to skip the index write")
 
     docs = sorted(os.path.join(args.docs_dir, f)   # every pdf/txt/md in order
                   for f in os.listdir(args.docs_dir)
@@ -220,9 +232,24 @@ def main():
     dump_json(args.out_dir, "validation_report.json",
               {"documents": reports, "n_docs": len(records),
                "n_blocked": n_blocked, "strict": args.strict})
-    dump_json(args.out_dir, "parent_store.json", parents)
-    dump_json(args.out_dir, "dedup_report.json", dedup_report or {})
-    dump_json(args.out_dir, "index_manifest.json", index_manifest or {})
+    # Stage artifacts are written only by the stage that made them. The parent store
+    # pairs with the index built in the SAME run: parent ids are sequential (par0001,
+    # ...), so a store from another run maps the live index's parent_id values onto
+    # different sections, and retrieval would hand the LLM the wrong text with no
+    # error. Before this, --stages 123 overwrote parent_store.json with {}, and
+    # --no-embed replaced it with a store the existing index did not match.
+    index_built = bool(index_manifest) and not index_manifest.get("skipped")
+    if "4" in stages:
+        store_name = "parent_store.json" if index_built else "parent_store.unindexed.json"
+        dump_json(args.out_dir, store_name, parents)
+        if not index_built:
+            print("  NOTE: no index was built in this run, so its parent store was "
+                  "written to %s; parent_store.json still pairs with the existing index"
+                  % store_name)
+    if dedup_report is not None:
+        dump_json(args.out_dir, "dedup_report.json", dedup_report)
+    if index_built:                                # describes the index in db_dir
+        dump_json(args.out_dir, "index_manifest.json", index_manifest)
     routing_all = [{"doc": rec["doc"], **r}                   # Stage 1 manifest
                    for rec in records for r in rec["routing"]]
     dump_json(args.out_dir, "routing_report.json", routing_all)

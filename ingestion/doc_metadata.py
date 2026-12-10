@@ -121,8 +121,10 @@ DOC_META = {
         # 28 Sep 2015 (Gazette of that date) - i.e. BEFORE the 2018 amendments.
         # Superseded as a whole by the "upto 2018" text, so it is hidden by the
         # default filter and only surfaces for historical queries. Its own
-        # text_layer stops ingestion dedup from merging it with the current
-        # base (a superseded twin must never demote the in-force chunk).
+        # text_layer stops near-duplicate merging with the current base. An
+        # EXACT-text twin is still demoted (786 chunks in the 2026-12-02 build),
+        # and the dedup winner rule (deduplicator._applicability) makes sure it
+        # is this superseded copy that goes, never the in-force chunk.
         "source_type": "primary_law",
         "source_act": "Bangladesh Labour Act, 2006",
         "effective_date": "2015-09-28", "legal_status": "superseded",

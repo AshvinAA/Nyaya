@@ -22,6 +22,10 @@ VERIFICATION_MAX_AGE_DAYS = 365  # a factory check older than this no longer cou
 
 def match(conn, district: str, trade: str, on_date: str) -> Dict[str, List[Dict[str, Any]]]:
     today = date.fromisoformat(on_date)
+    # Dates are compared as YYYY-MM-DD strings below. fromisoformat also accepts "20270115",
+    # which compares wrongly against "2027-01-31" ('-' sorts before '0'), so use its
+    # canonical form from here on.
+    on_date = today.isoformat()
     cutoff = (today - timedelta(days=VERIFICATION_MAX_AGE_DAYS)).isoformat()
     rows = conn.execute(
         """SELECT v.vacancy_id, v.trade, v.offered_wage_tk, v.expires_on, v.is_open,

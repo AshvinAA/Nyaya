@@ -31,6 +31,10 @@ def main(argv=None) -> int:
     s.add_argument("wav_out")
     args = parser.parse_args(argv)
 
+    # transcribe prints Bangla; piped or redirected stdout on Windows is cp1252 otherwise.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
     try:
         from dotenv import load_dotenv
         load_dotenv(os.path.join(ROOT, ".env"))

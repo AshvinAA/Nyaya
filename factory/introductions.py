@@ -7,6 +7,8 @@ The consent gate and the review queue for introductions to factory HR.
     reviews every row before any contact with a factory, and that step is not built here.
 """
 
+from datetime import date
+
 SCOPE = "introduction_to_hr"
 
 
@@ -42,6 +44,8 @@ def has_consent(conn, worker_ref: str, factory_id: str) -> bool:
 
 
 def request_introduction(conn, worker_ref: str, vacancy_id: str, on_date: str) -> int:
+    # canonical YYYY-MM-DD, so the string comparison with expires_on below is a date comparison
+    on_date = date.fromisoformat(on_date).isoformat()
     v = conn.execute(
         "SELECT factory_id, is_open, expires_on FROM vacancies WHERE vacancy_id = ?", (vacancy_id,)
     ).fetchone()

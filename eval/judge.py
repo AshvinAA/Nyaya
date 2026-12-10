@@ -116,9 +116,15 @@ def judge_one(row: Dict[str, Any], model: str, call) -> Dict[str, Any]:
     trace = _load_json(os.path.join(ROOT, "retrieval_traces", "%s.json" % qid))
     if gen is None or trace is None or gen.get("status") != "ok" or not gen.get("answer"):
         return {"query_id": qid, "skipped": "no generated answer to judge"}
+    # The answer was generated for gen["query"] (Bangla or English, per generation.cli --lang).
+    # Judge that question, and only against a trace built for the same text: otherwise the
+    # judge would read an English answer against the Bangla question, or score it against
+    # passages it was never given.
+    question = gen.get("query") or row["query_bangla"]
+    if trace.get("original") and gen.get("query") and trace["original"] != gen["query"]:
+        return {"query_id": qid, "skipped": "retrieval trace was built for a different query text"}
 
     passages = prompt_mod.build_passages(trace.get("final_context_set") or [])
-    question = row["query_bangla"]
     user_text = judge_prompt(question, row.get("gold_answer_gist") or "", gen["answer"], passages)
     body = {
         "systemInstruction": {"parts": [{"text": JUDGE_SYSTEM}]},

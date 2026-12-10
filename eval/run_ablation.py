@@ -130,8 +130,12 @@ def run_parent(names, qids, lang: str) -> int:
         cmd = [sys.executable, os.path.abspath(__file__), "--worker", name,
                "--queries", *qids, "--lang", lang]
         print("running config %s ..." % name, flush=True)
-        proc = subprocess.run(cmd, cwd=ROOT)
         results_path = os.path.join(RUNS_DIR, name, "results.json")
+        # A results file left by an earlier run must not be read as this run's output: a
+        # worker that crashed before writing would otherwise show FAILED beside old numbers.
+        if os.path.exists(results_path):
+            os.remove(results_path)
+        proc = subprocess.run(cmd, cwd=ROOT)
         payload = None
         if os.path.exists(results_path):
             with open(results_path, encoding="utf-8") as fh:

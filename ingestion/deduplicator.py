@@ -72,6 +72,15 @@ def _rank(c):
     return AUTHORITY_ORDER.get(c.get("authority_rank"), 9)
 
 
+def _applicability(c):
+    """0 for in-force, non-superseded text, else 1. Sorted ahead of authority, so a
+    superseded twin (the 2015 Act text) can never demote the in-force chunk it duplicates.
+    The default retrieval filter hides superseded chunks, so a superseded winner would
+    remove that provision from every ordinary query. Before this key, the in-force copy
+    won only because its PDF name happened to sort first."""
+    return 0 if c.get("in_force") is True and c.get("legal_status") != "superseded" else 1
+
+
 def _text_hash(c):
     # normalized lowercase text -> stable identity for exact dedup
     return hashlib.sha1(normalize(c.get("text", "")).lower().encode("utf-8")).hexdigest()
@@ -158,7 +167,7 @@ def dedup(children):
     for members in groups.values():
         if len(members) < 2:
             continue
-        members.sort(key=lambda c: (_rank(c), -(c.get("est_tokens") or 0)))
+        members.sort(key=lambda c: (_applicability(c), _rank(c), -(c.get("est_tokens") or 0)))
         winner = members[0]
         for dup in members[1:]:
             _demote(dup, winner, "exact_duplicate")
@@ -224,8 +233,8 @@ def _near_dup_pass(cand, mat, pairs):
                     continue                      # already demoted this pass
                 if not _pair_allowed(a, b):
                     continue                      # version history - keep both
-                winner, loser = (a, b) if (_rank(a), -len(a["text"])) <= \
-                    (_rank(b), -len(b["text"])) else (b, a)
+                winner, loser = (a, b) if (_applicability(a), _rank(a), -len(a["text"])) <= \
+                    (_applicability(b), _rank(b), -len(b["text"])) else (b, a)
                 _demote(loser, winner, "near_duplicate", sim)
                 n_near += 1
                 pairs.append({"winner": winner["chunk_id"],

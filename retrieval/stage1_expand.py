@@ -503,6 +503,9 @@ def _fallback(original: str, trace: Any, reason: str, detail: str) -> None:
     function only records the event so the trace + eval know expansion degraded.
     """
     trace.add_fallback(1, reason, "original query as sole variant")
+    # The original is what Stage 2 will search, so the trace's variant list says so (the
+    # use_llm=False path does the same). It was left empty on a fallback before.
+    trace.add_variant(original)
     # A fallback must not be labelled as a live expansion in the trace.
     trace.set_expansion_source("fallback")
     logger.warning("Stage 1 expansion fallback: %s — %s", reason, detail)

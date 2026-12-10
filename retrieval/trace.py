@@ -187,8 +187,9 @@ REQUIRED_STAGES = {"1", "2", "3", "4", "5", "5b", "6", "7"}
 # Stage 5b is always recorded (even when MMR is skipped), so the trace must
 # always contain a Stage 5b record with mmr_applied + (if False) reason_if_skipped.
 PARTIAL_STAGE_CHECK = {
-    "5b": lambda s: bool(s.get("mmr_applied"))
-        and (s.get("mmr_applied") or bool(s.get("reason_if_skipped"))),
+    # well-formed = MMR ran, or it was skipped with a recorded reason (the old
+    # expression required mmr_applied, so every correctly skipped record failed it)
+    "5b": lambda s: bool(s.get("mmr_applied")) or bool(s.get("reason_if_skipped")),
 }
 
 

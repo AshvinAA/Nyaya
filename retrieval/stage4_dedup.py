@@ -413,6 +413,11 @@ def retrieval_dedup(
                         "similarity": round(sim, 6),
                     }
                 )
+                # Once entry i has lost, it is out of the pool and must stop comparing.
+                # Carrying on let a dropped entry "win" against a later one and drop it
+                # too, removing a chunk that was a near-dup only of something already gone.
+                if loser is a:
+                    break
 
     deduped_pool: List[Dict[str, Any]] = [
         e for k, e in enumerate(fused_pool) if k not in dropped

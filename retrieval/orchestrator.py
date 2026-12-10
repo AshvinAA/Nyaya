@@ -149,6 +149,21 @@ def retrieve(
         t0 = time.time()
         if use_llm:
             envelope = expand_query(query, t)
+            # expand_query records variants, flags and fallbacks, but not a Stage 1 record.
+            # Without one, every live or cached trace failed assert_trace_wellformed
+            # ("missing stages: ['1']"); only the use_llm=False branch below recorded it.
+            stage1_fallbacks = [f for f in t._fallbacks if f.get("stage") == "1"]
+            t.record_stage(
+                1,
+                {
+                    "variants": list(envelope.get("variants", [])),
+                    "multi_aspect": bool(envelope.get("multi_aspect", False)),
+                    "historical": bool(envelope.get("historical", False)),
+                    "expansion_source": t._expansion_source,
+                    "fallback_triggered": bool(stage1_fallbacks),
+                    "reason": stage1_fallbacks[0]["reason"] if stage1_fallbacks else None,
+                },
+            )
             ran.append("1")
         else:
             # LLM deliberately skipped (smoke tests / no Ollama). Same fallback

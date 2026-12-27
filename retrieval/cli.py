@@ -172,6 +172,9 @@ def main(argv=None) -> int:
 
     _print_summary(trace)
 
+    if trace.get("error"):
+        print("\nERROR: retrieval failed: %s" % trace["error"])
+        return 1
     if not context_set:
         print("\nWARNING: empty final context set — read the trace fallbacks above.")
         return 1

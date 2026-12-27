@@ -295,6 +295,7 @@ def expand_query(
         _fallback(original, trace, "malformed_json", "could not parse model JSON")
         return _fallback_envelope(original)
 
+    envelope["variants"] = _drop_invented_sections(envelope["variants"], original)
     # Record the successful expansion into the trace.
     for variant in envelope["variants"]:
         trace.add_variant(variant)
@@ -311,6 +312,29 @@ def expand_query(
 # ------------------------------------------------------------------
 # Small helpers — model creation, prompting, parsing, fallback
 # ------------------------------------------------------------------
+
+_SECTION_MENTION_RE = re.compile(
+    r"\s*\b(?:(?:under|of|in|per)\s+)?(?:sections?|rules?)\s+(\d{1,3}[A-Za-z]?)\b(?:\s*\(\w+\))*"
+    r"|\s*(?:ধারা|বিধি)\s*[-–]?\s*([০-৯0-9]{1,3})(?![০-৯0-9])", re.IGNORECASE)
+_BN_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
+
+
+def _drop_invented_sections(variants: List[str], original: str) -> List[str]:
+    """Remove section and rule numbers the question did not contain.
+
+    The model sometimes answers instead of rewriting: a question about notice came back
+    with "under section 57", which is not the notice section, and the search then went
+    looking for s.57. Only the reference is cut; the rest of the variant is kept.
+    """
+    asked = set(re.findall(r"\d+", original.translate(_BN_DIGITS)))
+
+    def cut(match: "re.Match") -> str:
+        number = (match.group(1) or match.group(2)).translate(_BN_DIGITS)
+        return match.group(0) if re.match(r"\d+", number).group(0) in asked else ""
+
+    cleaned = [re.sub(r"\s+", " ", _SECTION_MENTION_RE.sub(cut, v)).strip() for v in variants]
+    return [c if len(c.split()) >= 2 else v for c, v in zip(cleaned, variants)]
+
 
 def expansion_fingerprint(n_variants: int = _N_VARIANTS) -> str:
     """Hash of everything that decides an expansion's content: provider, model, the
@@ -346,7 +370,8 @@ def _cached_envelope(original: str, trace: Any, capped: int) -> Optional[Dict[st
     entry = (data.get("entries") or {}).get(original)
     if not isinstance(entry, dict):
         return None
-    variants = [str(v) for v in (entry.get("variants") or [])][:capped]
+    variants = _drop_invented_sections(
+        [str(v) for v in (entry.get("variants") or [])][:capped], original)
     if not variants:
         return None
     envelope = {

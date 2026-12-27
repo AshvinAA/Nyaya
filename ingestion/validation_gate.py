@@ -45,6 +45,7 @@
 ============================================================================
 """
 
+import json
 import re
 from collections import Counter
 
@@ -169,6 +170,13 @@ def check_pollution(prose, n_pages):
 LEGACY_FONT_MARK = re.compile(r"[†‡]")
 
 
+def _checked_text(c):
+    """Everything the LLM can be handed for a chunk. A table's text is only a summary
+    with a few sample cells; its parent is the full table_json, so check that as well."""
+    table = c.get("table_json")
+    return (c.get("text") or "") + (json.dumps(table, ensure_ascii=False) if table else "")
+
+
 def check_legacy_font(chunks):
     """Mark every chunk whose text contains a legacy-font dagger as
     retrievable=False (reason kept on the chunk). Returns the list quarantined."""
@@ -176,7 +184,7 @@ def check_legacy_font(chunks):
     for c in chunks:
         if not c.get("retrievable", True):
             continue
-        if LEGACY_FONT_MARK.search(c.get("text") or ""):
+        if LEGACY_FONT_MARK.search(_checked_text(c)):
             c["retrievable"] = False
             c["pollution"] = "legacy_font_mojibake"
             quarantined.append(c)
@@ -200,7 +208,7 @@ def check_unresolved_font(chunks):
     for c in chunks:
         if not c.get("retrievable", True):
             continue
-        if CID_MARK.search(c.get("text") or ""):
+        if CID_MARK.search(_checked_text(c)):
             c["retrievable"] = False
             c["pollution"] = "unresolved_font_glyph"
             quarantined.append(c)

@@ -259,7 +259,13 @@ def optional_mmr(
     # (cross-encoder logits are unbounded; raw scores would dwarf the sim term).
     lo, hi = min(rewards), max(rewards)
     span = (hi - lo) or 1.0
-    relevance = [0.5 if hi == lo else (r - lo) / span for r in rewards]
+    relevance = [(r - lo) / span for r in rewards]
+    if hi == lo:
+        # No reranker scores (it is off or failed, so every score is 0.0). The pool still
+        # arrives in RRF order, which is the only relevance signal left: use the position.
+        # A flat 0.5 here cancelled out, and MMR picked on diversity alone.
+        n = len(final_topk)
+        relevance = [1.0 - i / n for i in range(n)]
 
     vecs = {
         item["chunk_id"]: np.asarray(dense_vectors_by_id[item["chunk_id"]], dtype=np.float32)

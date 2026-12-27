@@ -125,14 +125,17 @@ def candidates_at(trace: Dict[str, Any], stage: str) -> List[str]:
 def filter_violations(trace: Dict[str, Any]) -> List[Dict[str, Any]]:
     """In default mode, every Stage 2 hit and every final item must be in force
     and not superseded. Historical mode swaps the filter on purpose, so there is
-    nothing to assert and this returns []."""
+    nothing to assert and this returns []. A document the question named (Stage 2 records
+    it in named_source_docs) is let in on purpose, unless it is superseded law."""
     if filter_mode(trace) != "default":
         return []
+    named = set(trace.get("stages", {}).get("2", {}).get("named_source_docs") or [])
     violations = []
     for where, items in (("stage2", _stage2_items(trace)), ("final", _final_items(trace))):
         for item in items:
             meta = item.get("metadata") or {}
-            if meta.get("in_force") is not True or meta.get("legal_status") == "superseded":
+            hidden = meta.get("in_force") is not True and meta.get("doc") not in named
+            if hidden or meta.get("legal_status") == "superseded":
                 violations.append({
                     "where": where,
                     "chunk_id": item.get("chunk_id"),
@@ -320,6 +323,9 @@ def main(argv=None) -> int:
             index_note = "ok" if not problems else "%d problem(s)" % len(problems)
             bad += len(problems)
         bad += len(violations)
+        if trace.get("error"):
+            print("    RETRIEVAL FAILED", trace["error"])
+            bad += 1
         n_hits = len(_stage2_items(trace))
         print("%-28s %-10s %6d %10d %s" % (trace_id, filter_mode(trace), n_hits, len(violations), index_note))
         for v in violations[:5]:

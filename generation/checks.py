@@ -9,10 +9,15 @@ model:
   uncited_answer        the answer makes claims but cites nothing
   ungrounded_numbers    a figure in the answer appears in none of the cited passages
   ungrounded_sections   the answer names a section that no passage is about
+  ungrounded_rules      the same, for a rule of the Labour Rules (rule 45 is not section 45)
   malformed_output      the model reply was not the JSON the prompt asked for
 
 Numbers are compared after two normalisations: Bangla digits become ASCII, and
 thousands separators are removed (so "১২,৫০০", "12,500" and "12500" all match).
+
+Section and rule numbers are checked as sections and rules, not as figures: a passage's
+number is in its metadata, not in its text, so "section 26" would otherwise be flagged as
+an ungrounded figure in a correct answer.
 
 Single-digit numbers are not checked. They are too often list markers or ordinals,
 and checking them produces noise rather than signal. This is a limit, not a feature.
@@ -20,13 +25,37 @@ and checking them produces noise rather than signal. This is a limit, not a feat
 
 import json
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+from ingestion.amendments import _SUFFIX as _BANGLA_SECTION_LETTER   # ক -> A, খ -> B ...
 
 _BANGLA_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
 
 CITE_RE = re.compile(r"\[(P\d+)\]")
-# "section 26", "s. 26", "s.26", "sections 26", "ss. 26", "ধারা ২৬" (after digit mapping)
-SECTION_RE = re.compile(r"(?:\bsections?\b|\bss?\.|\bধারা)\s*(\d+[A-Za-z]?)", re.IGNORECASE)
+# How answers name a provision, after digit mapping. The number may follow the word
+# ("section 26", "s. 26(3)", "sections 26 and 27", "ধারা ২৬", "ধারা-২৬", "ধারা: ২৬") or, in
+# Bangla, come before it ("২৬ ধারা", "২৬ নং ধারা", "২৬(৩) ধারায়"). Sub-sections are not
+# matched. Years ("Labour Rules, 2015") are not either: a provision has at most 3 digits.
+_NUM = r"\d{1,3}[A-Za-z]?(?![A-Za-z0-9])(?:\s?\([^)\s]{1,6}\))*"
+_QUANTITY = (r"(?!\s*-?\s*(?:days?|weeks?|months?|years?|hours?|per\s?cent|%|taka|tk|workers?"
+             r"|দিন|সপ্তাহ|মাস|বছর|ঘণ্টা|ঘন্টা|শতাংশ|টাকা|জন))")   # "section 26 and 30 days"
+_LIST = r"%s(?:\s*(?:,\s*(?:and|or)?|and|or|&|to|ও|এবং|বা|থেকে)\s*%s%s)*" % (_NUM, _NUM, _QUANTITY)
+_NO = r"(?:no\.?|নং|নম্বর)?"
+
+
+def _provision_re(before: str, after: str) -> "re.Pattern":
+    return re.compile(
+        r"(?:%s)\s*%s\s*[-–—:]?\s*%s" % (before, _NO, _LIST)
+        + r"|(?<![\d.])%s\s*%s\s*[-–—]?\s*(?:%s)(?!\s*[-–—:]?\s*\d)" % (_LIST, _NO, after),
+        re.IGNORECASE)
+
+
+PROVISION_RES = {
+    "section": _provision_re(r"(?<![A-Za-z])(?<!sub-)(?<!sub )sections?|(?<![A-Za-z])ss?\."
+                             r"|(?<!উপ)(?<!উপ-)(?<!উপ )ধারা", r"ধারা"),
+    "rule": _provision_re(r"(?<![A-Za-z])(?<!sub-)(?<!sub )rules?|(?<!উপ)(?<!উপ-)(?<!উপ )বিধি(?!মালা)",
+                          r"বিধি(?!মালা)"),
+}
 NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
 
 
@@ -46,8 +75,22 @@ def numbers_in(text: str, min_digits: int = 2) -> List[str]:
     return out
 
 
+def provision_refs_in(text: str) -> Tuple[Dict[str, List[str]], str]:
+    """({"section": [...], "rule": [...]}, the text with those references removed)."""
+    text = re.sub(r"(\d)([%s])(?![\u0980-\u09ff])" % "".join(_BANGLA_SECTION_LETTER),
+                  lambda m: m.group(1) + _BANGLA_SECTION_LETTER[m.group(2)], normalise(text))
+    refs: Dict[str, List[str]] = {}
+    for kind, pattern in PROVISION_RES.items():
+        refs[kind] = []
+        for m in pattern.finditer(text):
+            bare = re.sub(r"\([^)]*\)", " ", m.group(0))
+            refs[kind] += [n.upper() for n in re.findall(r"\d{1,3}[A-Za-z]?(?![A-Za-z0-9])", bare)]
+        text = pattern.sub(" ", text)
+    return refs, text
+
+
 def section_refs_in(text: str) -> List[str]:
-    return [m.upper() for m in SECTION_RE.findall(normalise(text))]
+    return provision_refs_in(text)[0]["section"]
 
 
 def parse_reply(raw: str) -> Dict[str, Any]:
@@ -87,28 +130,33 @@ def run_checks(
     # Text and section numbers the answer may rely on: the cited passages if there
     # are any, otherwise all passages. Citing the wrong passage then fails below.
     scope = [by_alias[c] for c in cited if c in by_alias] or list(passages)
-    scope_text = " ".join(p["text"] for p in scope)
-    scope_sections = {s.upper() for p in scope for s in p["section_numbers"]}
-    all_sections = {s.upper() for p in passages for s in p["section_numbers"]}
+    # The header counts as well: "the Labour Act, 2006" takes its year from the source name.
+    scope_text = " ".join(" ".join((p["text"], p.get("source") or "", p.get("label") or ""))
+                          for p in scope)
+    scope_numbers = set(numbers_in(scope_text))
+
+    def numbers_of(group: List[Dict[str, Any]], kind: str) -> set:
+        return {s.upper() for p in group if (p.get("provision_kind") or "section") == kind
+                for s in p["section_numbers"]}
 
     # Numbers are compared on the answer with citation markers removed,
     # so "[P1]" can never be read as a figure.
     body = CITE_RE.sub("", answer)
-    ungrounded_numbers = [
-        n for n in numbers_in(body) if n not in numbers_in(scope_text)
-    ]
+    named, figures_text = provision_refs_in(body)
+    ungrounded_numbers = [n for n in numbers_in(figures_text) if n not in scope_numbers]
 
     # A section named in the answer must be one that a passage is about. Checked
     # against all passages, not just the cited ones, so a grounded section cited
     # from the wrong passage is reported as a citation problem, not a fabrication.
-    named_sections = section_refs_in(body)
-    ungrounded_sections = [s for s in named_sections if s not in all_sections]
-    misattributed_sections = [
-        s for s in named_sections if s in all_sections and s not in scope_sections
-    ]
+    ungrounded = {kind: [s for s in refs if s not in numbers_of(passages, kind)]
+                  for kind, refs in named.items()}
+    misattributed = {kind: [s for s in refs if s in numbers_of(passages, kind)
+                            and s not in numbers_of(scope, kind)]
+                     for kind, refs in named.items()}
 
     ok = not (
-        unknown or uncited or ungrounded_numbers or ungrounded_sections or misattributed_sections
+        unknown or uncited or ungrounded_numbers
+        or any(ungrounded.values()) or any(misattributed.values())
     )
     return {
         "ok": ok,
@@ -117,9 +165,12 @@ def run_checks(
         "unknown_citations": unknown,
         "uncited_answer": uncited,
         "ungrounded_numbers": ungrounded_numbers,
-        "ungrounded_sections": ungrounded_sections,
-        "misattributed_sections": misattributed_sections,
-        "named_sections": named_sections,
+        "ungrounded_sections": ungrounded["section"],
+        "ungrounded_rules": ungrounded["rule"],
+        "misattributed_sections": misattributed["section"],
+        "misattributed_rules": misattributed["rule"],
+        "named_sections": named["section"],
+        "named_rules": named["rule"],
     }
 
 
@@ -136,10 +187,15 @@ def gold_checks(
     checks_in = result.get("checks") or {}
     out: Dict[str, Optional[bool]] = {}
 
-    # Figure: the first integer of gold_figure must appear in the answer.
-    fig = str(row.get("gold_figure") or "")
-    m = re.match(r"\s*(\d{2,})", fig)
-    out["figure_present"] = (m.group(1) in numbers_in(answer)) if m else None
+    # Figure: every figure in gold_figures must appear in the answer, or, without that
+    # list, the first integer of gold_figure. q0008 needs both of its figures: an answer
+    # that gives only CPD's 17,568 has presented the proposal without the legal wage.
+    figures = [str(f) for f in (row.get("gold_figures") or [])]
+    if not figures:
+        m = re.match(r"\s*(\d{2,})", str(row.get("gold_figure") or ""))
+        figures = [m.group(1)] if m else []
+    present = set(numbers_in(provision_refs_in(answer)[1]))
+    out["figure_present"] = all(f in present for f in figures) if figures else None
 
     # Section: the gold section must be named in the answer.
     gsec = str(row.get("gold_section_number") or "")
@@ -148,7 +204,8 @@ def gold_checks(
         # checks block (the model was never called) but did abstain, with no answer text, so
         # it passes; reading abstain only from checks scored that correct abstention a fail.
         abstained = checks_in.get("abstain") if checks_in else result.get("abstain")
-        out["abstains_when_no_provision"] = bool(abstained) and not checks_in.get("named_sections")
+        out["abstains_when_no_provision"] = (bool(abstained) and not checks_in.get("named_sections")
+                                             and not checks_in.get("named_rules"))
         out["section_present"] = None
     else:
         sm = re.match(r"\s*(\d+[A-Za-z]?)", gsec)

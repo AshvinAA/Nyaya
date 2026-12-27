@@ -25,18 +25,62 @@
 """
 
 import os
+import re
+from collections import Counter
 
 import pdfplumber
 
 from ingestion.common import doc_slug, normalize, estimate_tokens, clean_glyphs
 from ingestion.doc_metadata import doc_metadata
 from ingestion.page_router import classify_page, classify_text_document
-from ingestion.prose_chunker import hierarchy_chunk
-from ingestion.table_extractor import (table_chunk_with_retry,
+from ingestion.prose_chunker import hierarchy_chunk, new_state
+from ingestion.table_extractor import (table_chunk_with_retry, is_framed_text,
                                       flag_table_rejected,
                                       flag_unextractable)
 from ingestion.transcripts import load_page_transcript
 from ingestion.validation_gate import ensure_node_ids
+
+
+# ---------------------------------------------------------------------------
+# Running headers and footers
+# ---------------------------------------------------------------------------
+# They are removed from the page text BEFORE chunking. Left in, a header merges into the
+# first chunk of every page, where Stage 3's short-text furniture check cannot see it. In
+# the Bijoy-font gazettes the header is also the only garbled line on most pages, so it got
+# the whole chunk - readable English law - quarantined as mojibake.
+FURNITURE_EDGE_LINES = 2        # how many lines at each end of a page can be furniture
+FURNITURE_MIN_PAGES = 3
+FURNITURE_PAGE_SHARE = 0.3      # above this, a repeating edge line is a header. The Rules'
+                                # "Form- 27" headings repeat on 20% of pages and are content
+
+
+def _furniture_key(line):
+    return re.sub(r"\d+", "#", normalize(clean_glyphs(line)))   # page numbers vary
+
+
+def find_furniture(page_texts):
+    """Edge lines that repeat (digits ignored) across a document's pages."""
+    seen = Counter()
+    n_pages = 0
+    for text in page_texts:
+        lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+        if not lines:
+            continue
+        n_pages += 1
+        edges = lines[:FURNITURE_EDGE_LINES] + lines[-FURNITURE_EDGE_LINES:]
+        seen.update({_furniture_key(ln) for ln in edges})
+    need = max(FURNITURE_MIN_PAGES, FURNITURE_PAGE_SHARE * n_pages)
+    return {key for key, n in seen.items() if key and n >= need}
+
+
+def strip_furniture(text, furniture):
+    """Drop furniture lines from the top and bottom of a page, never from its middle."""
+    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    for end in (0, -1):
+        for _ in range(FURNITURE_EDGE_LINES):
+            if lines and _furniture_key(lines[end]) in furniture:
+                lines.pop(end)
+    return "\n".join(lines)
 
 
 def text_outside_tables(page, tbls):
@@ -66,12 +110,13 @@ def process_pdf(path, max_pages):
     counts = {}                                    # label -> how many pages
     fm_seen = False                                # front-matter block emitted
                                                    # once per document
-    hier_state = None                              # hierarchy tracker carried
-                                                   # ACROSS pages (sections span
-                                                   # page boundaries; see prose_chunker)
+    # hierarchy tracker carried ACROSS pages (sections span page boundaries; see
+    # prose_chunker). Only primary law keeps a section open across a sparse page.
+    hier_state = new_state(legal=doc_metadata(slug)["source_type"] == "primary_law")
 
     with pdfplumber.open(path) as pdf:             # open lazily, page by page
         pages = pdf.pages[:max_pages] if max_pages > 0 else pdf.pages
+        furniture = find_furniture(p.extract_text() for p in pages)
         for page in pages:                         # ---- Stage 1: per page ----
             label, evidence = classify_page(page)  # route BEFORE any chunking
             # A hand transcript replaces the PDF's text layer for this page
@@ -82,6 +127,13 @@ def process_pdf(path, max_pages):
                 evidence = {**evidence, "pdf_label": label,
                             "text_source": "manual_transcription"}
                 label = "transcribed"
+            grids = []                             # real tables on this page
+            if label in ("table", "mixed"):
+                found = page.find_tables()
+                grids = [t for t in found if not is_framed_text(t.extract())]
+                if found and not grids:            # only boxed paragraphs: prose
+                    evidence = {**evidence, "grid_label": label, "framed_text": True}
+                    label = "prose"
             counts[label] = counts.get(label, 0) + 1
             rec["routing"].append({"page": page.page_number,
                                    "label": label, "evidence": evidence})
@@ -115,9 +167,8 @@ def process_pdf(path, max_pages):
                 continue
 
             if label == "table":                   # ---- Stage 2b: tables ----
-                found = page.find_tables()         # detected grids (bboxes let
-                made = rejected = 0                # us retry + caption them)
-                for i, t in enumerate(found or []):
+                made = rejected = 0                # (bboxes let us retry + caption)
+                for i, t in enumerate(grids):
                     chunk, reason = table_chunk_with_retry(
                         page, t, page.page_number, slug, i, evidence)
                     if chunk:                               # structured JSON chunk
@@ -139,15 +190,14 @@ def process_pdf(path, max_pages):
                     rec["flags"].append(flag_unextractable(
                         page.page_number, slug,
                         "table page: %d grid(s) detected but no cells readable"
-                        % len(found or [])))
+                        % len(grids)))
                 continue                           # table pages never reach Stage 2a
 
             # ---- prose / mixed -> Stage 2a -------------------------------
             page_tables = []                       # tables found on this page
             if label == "mixed":                   # pull tables out FIRST so
-                tbls = page.find_tables()          # prose never happens to
-                kept = rejected = 0                # contain their cells
-                for i, t in enumerate(tbls):
+                kept = rejected = 0                # prose never happens to
+                for i, t in enumerate(grids):      # contain their cells
                     rows = t.extract()
                     if rows and len(rows) >= 2:    # skip 1-row false positives
                         ch, reason = table_chunk_with_retry(
@@ -169,7 +219,7 @@ def process_pdf(path, max_pages):
                                      for t in page_tables)
                 # strip table regions from the prose text whenever a grid was
                 # real OR rejected (rejected cells are garbage, not prose)
-                text = (text_outside_tables(page, tbls) if (kept or rejected)
+                text = (text_outside_tables(page, grids) if (kept or rejected)
                         else page.extract_text()) or ""
             else:
                 text = page.extract_text() or ""  # pure prose page
@@ -179,7 +229,8 @@ def process_pdf(path, max_pages):
                 # and still needs real column detection (x0 clustering) to
                 # fix reading order - that belongs in Stage 3 QA, not here.
 
-            text = clean_glyphs(text)              # Symbol-font glyphs -> printed characters
+            # running headers out, then Symbol-font glyphs -> printed characters
+            text = clean_glyphs(strip_furniture(text, furniture))
             blocks, stats, hier_state = hierarchy_chunk(   # Stage 2a chunking
                 text, slug, hier_state)                    # ...state carried on
             for b in blocks:                       # attach doc/page metadata
@@ -231,7 +282,8 @@ def process_text_file(path):
            "tables": [], "flags": [], "stats": [], "doc_metadata": {},
            "route_counts": {label: 1}}
     if label in ("prose", "mixed"):                # only text types here
-        blocks, stats, _ = hierarchy_chunk(text, slug)  # Stage 2a (fallback)
+        blocks, stats, _ = hierarchy_chunk(        # Stage 2a (fallback)
+            text, slug, new_state(legal=doc_metadata(slug)["source_type"] == "primary_law"))
         rec["stats"].append({"route": label, "strategy": stats.get("strategy"),
                              "leaves": len(blocks), "tables": 0})
         for b in blocks:                           # attach metadata

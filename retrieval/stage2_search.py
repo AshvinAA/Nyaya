@@ -99,6 +99,7 @@ def hybrid_search(
 
     # Choose the applicability filter. This is the retrieval-side half of the
     # ingestion Stage 0 overlay rule.
+    named_docs: List[str] = []
     if historical:
         # SWAP the filter entirely — drop in_force / legal_status constraints.
         # A superseded provision is by definition not in force, so partial
@@ -111,10 +112,11 @@ def hybrid_search(
         # An amendment overlay survives by design (in_force=true, whether
         # ratified or pending_ratification) and competes normally; Stage 7
         # labels it. The filter's job is applicability, not ratification status.
-        filter_params = {
-            "in_force": True,
-            "legal_status_not": "superseded",
-        }
+        filter_params = dict(cfg.DEFAULT_FILTER)
+        # A question that names a report (CPD, ILO, ...) gets that report as well.
+        named_docs = cfg.named_source_docs(envelope.get("original", ""))
+        if named_docs:
+            filter_params["also_docs"] = named_docs
         filter_label = "default"
 
     # Decide whether to retain the dense vector per candidate. Stage 5b MMR
@@ -151,6 +153,7 @@ def hybrid_search(
     elapsed = time.time() - t0
     record = {
         "filter_applied": filter_label,
+        "named_source_docs": named_docs,
         "variants": per_variant_lists,
         "dense_vectors_retained": retain_vectors,
         "fallback_triggered": bool(failed_variants),

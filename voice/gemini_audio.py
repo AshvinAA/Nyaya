@@ -34,7 +34,12 @@ DEFAULT_RATE = 24000   # assumed for Gemini TTS output; overridden by the mime t
 
 def _first_text(payload: Dict[str, Any]) -> str:
     try:
-        parts = payload["candidates"][0]["content"]["parts"]
+        candidate = payload["candidates"][0]
+        # An empty reply (silence, as the prompt asks) comes back with no "parts" at all and
+        # a normal STOP. Any other finish reason (SAFETY, MAX_TOKENS, ...) is a failure.
+        if candidate.get("finishReason") == "STOP" and not (candidate.get("content") or {}).get("parts"):
+            return ""
+        parts = candidate["content"]["parts"]
     except (KeyError, IndexError, TypeError) as exc:
         raise RuntimeError("Gemini returned no content: %s" % str(payload)[:200]) from exc
     return "".join(p.get("text", "") for p in parts)

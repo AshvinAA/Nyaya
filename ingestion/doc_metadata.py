@@ -91,7 +91,12 @@ DOC_META = {
         "source_act": "Minimum Wages Notification for the Garments Sector, 2023",
         "effective_date": "2023-12-01", "legal_status": "ratified",
         "in_force": True, "authority_rank": "official_gazette",
-        "translation_status": "original_bangla", "text_layer": None},
+        "translation_status": "original_bangla", "text_layer": None,
+        # Embedded with every chunk (metadata_tagger.build_embed_prefix), never shown as
+        # law text. The wage rows hold only grades and amounts, so nothing in them says
+        # "minimum wage"; the gazette's own term is the first, the others are what
+        # questions and the query expansion use.
+        "search_terms": "নিম্নতম মজুরী, সর্বনিম্ন মজুরী, ন্যূনতম মজুরী, minimum wage"},
 
     "bangladeshgagette2025": {
         # NOT the 2025 Ordinance. A one-page English rendering of Ministry of

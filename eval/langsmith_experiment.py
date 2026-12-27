@@ -72,6 +72,7 @@ def ensure_dataset(client, name, gold):
                         "category": row["category"],
                         "gold_section_number": row.get("gold_section_number"),
                         "gold_figure": row.get("gold_figure"),
+                        "gold_figures": row.get("gold_figures"),
                         "gold_answer_gist": row.get("gold_answer_gist"),
                     },
                 }
@@ -90,7 +91,9 @@ def build_record(query_id, gold_by_id):
     record = {"query_id": query_id, "category": row["category"]}
 
     trace = _load_json(os.path.join(ROOT, "retrieval_traces", "%s.json" % query_id))
-    if trace is not None:
+    if trace is not None and trace.get("error"):
+        record["retrieval_error"] = trace["error"]   # a crash is not a miss: not scored
+    elif trace is not None:
         rec = metrics.evaluate_query(trace, row)
         record["retrieval"] = {
             "doc_hit_final": rec["gold_doc_hit"].get("final"),

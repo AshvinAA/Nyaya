@@ -32,7 +32,8 @@
    index_manifest.json      Stage 7 index build summary (only when it builds)
 
  Run it (from the project root):
-     venv/Scripts/python ingestion/run_pipeline.py            # 30 pages/doc
+     venv/Scripts/python ingestion/run_pipeline.py            # 30 pages/doc; refuses
+                                                              # to replace an index
      venv/Scripts/python ingestion/run_pipeline.py --full     # whole corpus
      venv/Scripts/python ingestion/run_pipeline.py --stages 123   # skip 4-7
      venv/Scripts/python ingestion/run_pipeline.py --no-embed # build chunks,
@@ -130,6 +131,9 @@ def main():
                     help="DANGER: if the embedding model cannot load, build the index "
                          "with MiniLM instead of failing. This replaces the existing "
                          "collection, and a MiniLM index cannot be queried with BGE-M3")
+    ap.add_argument("--replace-index", action="store_true",
+                    help="let a page-capped run replace the existing index with a "
+                         "partial one")
     ap.add_argument("--db-dir", default=config.DB_DIR,
                     help="Chroma persistence dir (default: %s)" % config.DB_DIR)
     args = ap.parse_args()
@@ -143,6 +147,15 @@ def main():
     if "7" in stages and not args.no_embed and not {"4", "5"} <= stages:
         ap.error("--stages: stage 7 needs stages 4 and 5 (parent ids and chunk ids); "
                  "use --no-embed to skip the index write")
+
+    # Stage 7 deletes the collection and rebuilds it. A capped run (the default) would
+    # replace a full index with the first pages of each document, and still exit 0.
+    if ("7" in stages and not args.no_embed and max_pages > 0 and not args.replace_index
+            and os.path.isdir(args.db_dir) and os.listdir(args.db_dir)):
+        ap.error("%s already holds an index, and this run reads only %d pages per document. "
+                 "Use --full to rebuild all of it, --no-embed to skip the index write, or "
+                 "--replace-index to overwrite it with a partial one"
+                 % (args.db_dir, max_pages))
 
     docs = sorted(os.path.join(args.docs_dir, f)   # every pdf/txt/md in order
                   for f in os.listdir(args.docs_dir)

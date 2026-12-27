@@ -121,6 +121,8 @@ def retrieve(
     Returns
     -------
     (final_context_set, trace_dict)
+        On failure the context set is empty AND trace_dict["error"] is set; an empty set
+        with no error means the search ran and found nothing.
         final_context_set : the labeled, parent-resolved, deduplicated,
                             reranked (and MMR-diversified if applicable)
                             context set ready for generation.
@@ -215,6 +217,11 @@ def retrieve(
         # the orchestrator guarantees the record lands either way.
         if "2" not in t._stages:
             t.record_stage(2, stage2_record)
+        failed = stage2_record.get("failed_variants") or []
+        if failed and not stage2_record.get("variants"):
+            # Losing one variant is a degradation. Losing all of them (index missing, model
+            # out of memory) means nothing was searched, which must not read as "no law found".
+            raise RuntimeError("every search failed, first error: %s" % failed[0]["error"])
         ran.append("2")
         timings["2"] = round(time.time() - t0, 3)
 
@@ -256,8 +263,15 @@ def retrieve(
         # Stage 5b — optional MMR (conditional on multi_aspect)
         # ------------------------------------------------------------------
         t0 = time.time()
-        stage5b_record = optional_mmr(
+        metadata_by_id = _collect_metadata_by_id(stage4_record)
+        # One candidate per parent section: five clauses of s.26 would otherwise take all
+        # five slots and hand over the same section text. The freed slots go to the next
+        # candidates in the reranked pool.
+        ranked_pool = _best_child_per_parent(
             stage5_record.get("reranked_pool") or stage5_record.get("final_topk", []),
+            metadata_by_id)
+        stage5b_record = optional_mmr(
+            ranked_pool,
             _collect_dense_vectors(stage2_record),
             envelope,
             t,
@@ -282,13 +296,12 @@ def retrieve(
                     "rerank_score": item.get("rerank_score"),
                     "rank": item.get("rank"),
                 }
-                for item in stage5_record.get("final_topk", [])
+                for item in ranked_pool[: int(cfg.FINAL_K)]
             ]
         # Stage 6 resolves parents via registry.resolve_parent(child), which
         # reads child["parent_id"]; Stage 7 reads text_layer / section_number
-        # from metadata. Both live in Stage 4's pooled metadata — attach them
-        # here (top-k entries carry only ids + scores).
-        metadata_by_id = _collect_metadata_by_id(stage4_record)
+        # from metadata. Both live in Stage 4's pooled metadata (metadata_by_id) —
+        # attach them here (top-k entries carry only ids + scores).
         # Pair completion (Stage 7 pre-step): add the base section for any overlay
         # child whose amended section search did not return, so Stage 7 can pair it.
         stage6_children, completion_meta, completion_record = complete_base_pairs(
@@ -335,6 +348,9 @@ def retrieve(
         for stage_nb in _REQUIRED_STAGES:
             if stage_nb not in ran and stage_nb not in t._stages:
                 t.record_stage(stage_nb, {"not_run": True, "reason": str(exc)})
+        # An empty context set has two meanings; this is the one that is not an answer.
+        t.set_error("%s: %s" % (type(exc).__name__, exc))
+        t.add_fallback("retrieve", "retrieval_failed", "empty context set; do not answer from it")
         final_context_set = []
 
     finalised = t.finalize(final_context_set, timings)
@@ -349,6 +365,23 @@ def _stage1_degraded(t: trace_mod.Trace, use_llm: bool) -> bool:
     return any(
         f.get("stage") == "1" for f in getattr(t, "_fallbacks", [])
     ) or not use_llm
+
+
+def _best_child_per_parent(
+    ranked: List[Dict[str, Any]],
+    metadata_by_id: Dict[str, Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Keep the first (best-ranked) candidate of each parent section, in order.
+    A candidate with no known parent is never merged with another."""
+    seen: set = set()
+    out: List[Dict[str, Any]] = []
+    for item in ranked:
+        pid = (metadata_by_id.get(item.get("chunk_id")) or {}).get("parent_id")
+        if pid and pid in seen:
+            continue
+        seen.add(pid)
+        out.append(item)
+    return out
 
 
 def _collect_metadata_by_id(stage4_record: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:

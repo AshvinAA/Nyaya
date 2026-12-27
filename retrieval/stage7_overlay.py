@@ -155,7 +155,8 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from retrieval import config as cfg
-from retrieval.registry import amends_sections_of, same_provision, section_number_of, text_layer_of
+from retrieval.registry import (amends_sections_of, is_amended_act_base, same_provision,
+                                section_number_of, text_layer_of)
 
 logger = logging.getLogger("retrieval.stage7")
 
@@ -188,7 +189,7 @@ def complete_base_pairs(
     for ch in children:
         meta = metadata_by_id.get(ch.get("chunk_id"), {}) or {}
         sn = section_number_of(meta)
-        if text_layer_of(meta) == "consolidated_base" and sn:
+        if is_amended_act_base(meta) and sn:
             present.add(sn)
 
     wanted: List[Tuple[str, str]] = []
@@ -261,7 +262,7 @@ def complete_overlay_pairs(
     for ch in children:
         cid = ch.get("chunk_id")
         meta = metadata_by_id.get(cid, {}) or {}
-        if text_layer_of(meta) != "consolidated_base":
+        if not is_amended_act_base(meta):
             continue
         sn = section_number_of(meta)
         if not sn or sn in seen:
@@ -336,8 +337,7 @@ def resolve_overlay(
     pairs = []   # (base_idx, overlay_idx)
     for i, entry_a in enumerate(resolved_context):
         meta_a = entry_a.get("metadata") or {}
-        layer_a = text_layer_of(meta_a)
-        if layer_a != "consolidated_base":
+        if not is_amended_act_base(meta_a):
             continue
         for j, entry_b in enumerate(resolved_context):
             if i == j:
@@ -397,6 +397,15 @@ def resolve_overlay(
             overlay_cid,
             overlay_label,
         )
+
+    # -- Superseded text and non-law sources say so, paired or not ------------
+    # A historical query drops the applicability filter, so the 2015 text and the reports
+    # can be here; without a label they read as the law in force.
+    for entry in resolved_context:
+        own_label = cfg.standalone_label(entry.get("metadata") or {})
+        if own_label and own_label not in (entry.get("label") or ""):
+            entry["label"] = own_label + (" " + entry["label"] if entry.get("label") else "")
+            labels_applied[entry.get("child_id")] = entry["label"]
 
     # -- Pass 3: carry everything through, with whatever labels were applied --
     # The reranker's order is preserved; this stage may NOT drop or reorder —

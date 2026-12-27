@@ -20,13 +20,30 @@ LEGAL_FLOOR_TK = 12500          # Dec 2023 RMG gazette, worker grade 4 total (pr
 VERIFICATION_MAX_AGE_DAYS = 365  # a factory check older than this no longer counts
 
 
+def vacancy_blockers(v, on_date: str) -> List[str]:
+    """Why a worker must not be sent to this vacancy at all, whoever the worker is. Used by
+    match() and again by introductions.request_introduction, so an introduction cannot be
+    queued for a vacancy that matching would exclude. on_date is canonical YYYY-MM-DD."""
+    cutoff = (date.fromisoformat(on_date) - timedelta(days=VERIFICATION_MAX_AGE_DAYS)).isoformat()
+    reasons = []
+    if v["offered_wage_tk"] < LEGAL_FLOOR_TK:
+        reasons.append("offered wage Tk %d is below the legal floor Tk %d" % (v["offered_wage_tk"], LEGAL_FLOOR_TK))
+    if not v["compliance_verified"]:
+        reasons.append("factory compliance is not verified")
+    elif not v["verified_on"] or v["verified_on"] < cutoff:
+        reasons.append("factory verification is older than %d days" % VERIFICATION_MAX_AGE_DAYS)
+    return reasons
+
+
+def _same(a: str, b: str) -> bool:
+    return (a or "").strip().casefold() == (b or "").strip().casefold()
+
+
 def match(conn, district: str, trade: str, on_date: str) -> Dict[str, List[Dict[str, Any]]]:
-    today = date.fromisoformat(on_date)
     # Dates are compared as YYYY-MM-DD strings below. fromisoformat also accepts "20270115",
     # which compares wrongly against "2027-01-31" ('-' sorts before '0'), so use its
     # canonical form from here on.
-    on_date = today.isoformat()
-    cutoff = (today - timedelta(days=VERIFICATION_MAX_AGE_DAYS)).isoformat()
+    on_date = date.fromisoformat(on_date).isoformat()
     rows = conn.execute(
         """SELECT v.vacancy_id, v.trade, v.offered_wage_tk, v.expires_on, v.is_open,
                   f.factory_id, f.display_name, f.district, f.compliance_verified, f.verified_on, f.is_demo
@@ -36,20 +53,15 @@ def match(conn, district: str, trade: str, on_date: str) -> Dict[str, List[Dict[
     matches, excluded = [], []
     for r in rows:
         reasons = []
-        if r["district"] != district:
+        if not _same(r["district"], district):
             reasons.append("different district")
-        if r["trade"] != trade:
+        if not _same(r["trade"], trade):
             reasons.append("different trade")
         if not r["is_open"]:
             reasons.append("vacancy is closed")
         if r["expires_on"] < on_date:
             reasons.append("vacancy has expired")
-        if r["offered_wage_tk"] < LEGAL_FLOOR_TK:
-            reasons.append("offered wage Tk %d is below the legal floor Tk %d" % (r["offered_wage_tk"], LEGAL_FLOOR_TK))
-        if not r["compliance_verified"]:
-            reasons.append("factory compliance is not verified")
-        elif not r["verified_on"] or r["verified_on"] < cutoff:
-            reasons.append("factory verification is older than %d days" % VERIFICATION_MAX_AGE_DAYS)
+        reasons += vacancy_blockers(r, on_date)
         item = {
             "vacancy_id": r["vacancy_id"],
             "factory_id": r["factory_id"],

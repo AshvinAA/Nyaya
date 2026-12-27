@@ -48,9 +48,33 @@ from ingestion.page_router import (is_front_matter_line,
 # ---------------------------------------------------------------------------
 # "23."  chapter-sections; "196A." inserted sections (the base Act's heading form,
 # e.g. "196A. Anti-trade union discrimination.-", p.83 of the 2006 PDF) too.
-SECTION_RE = re.compile(r"^[0-9]{1,3}[A-Z]?\.")
-SUBSEC_RE  = re.compile(r"^\(([0-9]{1,2})\)")     # "(3)"  sub-sections
-CLAUSE_RE  = re.compile(r"^\(([a-z]{1,2})\)")     # "(b)"  lettered clauses
+# The lookahead keeps a decimal at the start of a wrapped line ("2.5 per cent of ...")
+# from opening "section 2".
+SECTION_RE = re.compile(r"^[0-9]{1,3}[A-Z]?\.(?!\d)")
+# "221 Costs of the case.- ..." - the gazette dropped the dot after the number. Accepted
+# only when the number is the next one in sequence (see hierarchy_chunk).
+SECTION_NODOT_RE = re.compile(r"^([0-9]{1,3})\s+(?=[A-Z][^.]{3,90}\.\s*[-–—])")
+# "Notice of leave.- (1) Any worker ...": where the title ends and the text begins
+TITLE_END_RE = re.compile(r"[-–—]\s*(?=\(1\)\s)|\.\s*[-–—]+\s*(?=\S)")
+FIRST_SUBSEC_RE = re.compile(r"[-–—]\s*\(1\)\s")
+# "3[19. Compensation for death": the 2015 gazette opens amended text with a footnote
+# number and a bracket, which hid the section number behind it
+FOOTNOTE_OPEN_RE = re.compile(r"^\d{1,2}\[(?=\(?\d{1,3}[A-Z]?[.)])")
+SUBSEC_RE  = re.compile(r"^\(([0-9]{1,2}[A-Z]?)\)")   # "(3)" / inserted "(1A)"
+# "(b)", inserted "(cc)" / "(ccc)", and roman sub-clauses "(iii)". Longer words in
+# brackets - "(six) am", "(thirty) days" - are wrapped prose, not numbering.
+CLAUSE_RE  = re.compile(r"^\((([a-z])\2{0,3}|[a-z]{2}|[ivx]{3,5})\)")
+ROMAN_RE   = re.compile(r"[ivx]+")
+_BEFORE_ROMAN_LETTER = {"i": "h", "v": "u", "x": "w"}   # "(i)" after "(h)" is a letter
+
+# A line that is nothing but a schedule or form heading. What follows is numbered from 1
+# again, so those numbers must not be read as sections of the Act or the Rules.
+_ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh")
+SCHEDULE_ORDINAL_RE = re.compile(r"^(?:the\s+)?(%s)\s+schedule$" % "|".join(_ORDINALS), re.I)
+SCHEDULE_ROMAN_RE = re.compile(r"^schedule\s*-?\s*([ivx]+)$", re.I)
+FORM_RE = re.compile(r"^form\s*-?\s*(\d{1,3})\s*(?:\(\s*([A-Z])\s*\))?$", re.I)
+DIVISION_MARKER_RE = re.compile(r"^(schedule|form)_(\w+)$")
+DIVISION_ITEM_MIN_TOKENS = 60    # list items inside a schedule are grouped to at least this
 
 # Bangla-original gazettes (hand transcripts, see transcripts.py) number the
 # same hierarchy with Bangla digits and letters:  "৩। ..."  "(২ক)"  "(ক)"
@@ -59,6 +83,66 @@ SUBSEC_BN_RE  = re.compile(r"^\(([০-৯]{1,2}[ক-হ]?)\)")       # "(২)" /
 CLAUSE_BN_RE  = re.compile(r"^\(([অ-৥]{1,4})\)")   # "(ক)" / "(অ)"
 # "১। সংক্ষিপ্ত শিরোনাম ও প্রবর্তন।—(১) এই আইন ..." -> title | body
 HEADING_BN_RE = re.compile(r"^(.{1,250}?)।\s*[—–-]+\s*(.*)$")
+
+
+def _roman_to_int(text):
+    values = {"i": 1, "v": 5, "x": 10}
+    nums = [values[ch] for ch in text.lower()]
+    return sum(-n if i + 1 < len(nums) and n < nums[i + 1] else n for i, n in enumerate(nums))
+
+
+def division_marker(line):
+    """'THE FIRST SCHEDULE' -> 'schedule_1', 'Schedule- IV' -> 'schedule_4',
+    'Form- 27 (A)' -> 'form_27A', anything else -> None. The schedule ids are the ones
+    amendments.py uses for the schedules an amending Act changes."""
+    m = SCHEDULE_ORDINAL_RE.match(line)
+    if m:
+        return "schedule_%d" % (_ORDINALS.index(m.group(1).lower()) + 1)
+    m = SCHEDULE_ROMAN_RE.match(line)
+    if m:
+        return "schedule_%d" % _roman_to_int(m.group(1))
+    m = FORM_RE.match(line)
+    if m:
+        return "form_%d%s" % (int(m.group(1)), (m.group(2) or "").upper())
+    return None
+
+
+def new_state(legal=False):
+    """A fresh hierarchy tracker.
+
+      section_marker  the governing section ("23"), or a schedule/form id
+      root            what sub-sections hang off: the section, or a schedule item
+      base            what clauses hang off: the open sub-section, else the root
+      clause          the open lettered clause, which roman sub-clauses hang off
+      division        True inside a schedule or form
+      legal           True for primary law. A page of such a document keeps its open
+                      section even when it has few numbered lines of its own.
+    """
+    return {"node": "", "chapter": "", "section_marker": "", "section_title": "",
+            "root": "", "base": "", "clause": "", "division": False, "legal": bool(legal)}
+
+
+def _open_unit(state, marker, title, division=False):
+    """Start a new section, schedule or form: everything below it is reset."""
+    state.update(node=marker, section_marker=marker, section_title=title,
+                 root=marker, base=marker, clause="", division=division)
+
+
+def _open_subsection(state, number):
+    state["node"] = state["base"] = "%s(%s)" % (state["root"], number)
+    state["clause"] = ""
+
+
+def _open_clause(state, token, is_subclause):
+    """'(b)' hangs off the open sub-section, and a sub-clause '(ii)' off its clause, so
+    the node reads 23(3)(b)(ii). It used to be cut back to 23(b), which gave clauses of
+    different sub-sections the same id."""
+    if is_subclause and state["clause"]:
+        state["node"] = "%s(%s)(%s)" % (state["base"], state["clause"], token)
+        return
+    if not is_subclause:
+        state["clause"] = token
+    state["node"] = "%s(%s)" % (state["base"], token)
 
 
 def split_long_text(text, max_tokens=TOKEN_CAP, overlap_ratio=OVERLAP_RATIO):
@@ -191,13 +275,26 @@ def merge_short_leaves_forward(blocks, min_tokens=MIN_LEAF_TOKENS):
             b["text"] = normalize(carry_text() + " " + b["text"])  # short run
             carry.clear()                          # gets the heading as prefix
         merged.append(b)
-    if carry:
-        if standalone_carry(merged[-1].get("section_marker") if merged else None):
+    if carry and merged:
+        # Trailing headings with no next node on this page. A heading that opens a
+        # DIFFERENT section (its text starts on the next page) stays its own leaf of that
+        # section, however short: gluing it backward put the title of s.60 inside s.59.
+        # Its parent is the whole section, so it is never handed over as a bare heading.
+        tail = merged[-1].get("section_marker")
+        split = next((i for i, c in enumerate(carry)
+                      if anchored(c) and c.get("section_marker") != tail), len(carry))
+        own, foreign = carry[:split], carry[split:]
+        if own:                                    # the rest merges backward
+            merged[-1]["text"] = normalize(
+                merged[-1]["text"] + " " + " ".join(c["text"] for c in own))
+            n_merged += 1
+        if foreign:
+            carry[:] = foreign
+            emit_carry_standalone()
+        carry.clear()
+    elif carry:
+        if standalone_carry(None):
             emit_carry_standalone()                # a short section at the end
-        elif merged:                               # trailing bare heading with
-            merged[-1]["text"] = normalize(        # no next node: merge
-                merged[-1]["text"] + " " + carry_text())   # backward as last
-            n_merged += 1                          # resort
         else:                                      # the whole page was bare
             merged.append({"kind": "leaf", "node": "", "text": carry_text(),
                            "chapter": "", "section_marker": "",
@@ -227,10 +324,9 @@ def hierarchy_chunk(text, doc_label, state=None):
         section_marker  the governing section number, e.g. "23"
         section_title the section's title text, e.g. 'Compensation for injury'
     """
-    if state is None:                              # fresh document (or a
-        state = {"node": "", "chapter": "",       # caller that wants no
-                 "section_marker": "",            # cross-page context)
-                 "section_title": ""}
+    state = {**new_state(), **(state or {})}      # None = a fresh document
+    open_section = bool(state["section_marker"])  # carried in from the page before
+    section_hits = 0                              # headings opened on this page
     lines = [ln for ln in text.splitlines() if ln.strip()]  # non-empty, in order
 
     # --- front-matter strip: a gazette masthead is document identity, not --
@@ -278,7 +374,7 @@ def hierarchy_chunk(text, doc_label, state=None):
         table_header, header_used = None, False
 
     for raw in lines[cut:]:                      # walk once, top to bottom
-        line = raw.strip()                       # trimmed copy for matching
+        line = FOOTNOTE_OPEN_RE.sub("", raw.strip())   # trimmed copy for matching
         # --- transcript convention: '> ' = text QUOTED by the document ------
         # (e.g. the wording an amending Act inserts). Its own numbering -
         # "(ক)", "৬১ক।" - belongs to the quoted law, not to this document,
@@ -311,9 +407,8 @@ def hierarchy_chunk(text, doc_label, state=None):
             rest = line[m.end():]
             h = HEADING_BN_RE.match(rest)
             title, body = (h.group(1).strip(), h.group(2).strip()) if h else ("", rest)
-            state["section_marker"] = marker
-            state["section_title"] = normalize(title)
-            state["node"] = marker
+            _open_unit(state, marker, normalize(title))
+            section_hits += 1
             if title:
                 blocks.append({"node": marker, "text": normalize(title),
                                "kind": "section_header", "chapter": state["chapter"],
@@ -321,7 +416,7 @@ def hierarchy_chunk(text, doc_label, state=None):
                                "section_title": normalize(title)})
             sm = SUBSEC_BN_RE.match(body)        # body opens with "(১)"?
             if sm:
-                state["node"] = "%s(%s)" % (marker, ascii_digits(sm.group(1)))
+                _open_subsection(state, ascii_digits(sm.group(1)))
             if body:
                 pending.append(body)
             struct_hits += 1
@@ -330,39 +425,75 @@ def hierarchy_chunk(text, doc_label, state=None):
         m = SUBSEC_BN_RE.match(line)
         if m:
             flush_pending(state, pending, blocks)
-            state["node"] = "%s(%s)" % (state["section_marker"], ascii_digits(m.group(1)))
+            _open_subsection(state, ascii_digits(m.group(1)))
             struct_hits += 1
             pending.append(line)
             continue
         m = CLAUSE_BN_RE.match(line)
         if m:
             flush_pending(state, pending, blocks)
-            base = state["node"].split("(")[0] if "(" in state["node"] else state["node"]
-            state["node"] = "%s(%s)" % (base, m.group(1))
+            # consonants "(ক)" letter the clauses, vowels "(অ)" the sub-clauses
+            _open_clause(state, m.group(1), is_subclause="অ" <= m.group(1)[0] <= "ঔ")
             struct_hits += 1
             pending.append(line)
             continue
+        # --- schedule / form heading: leaves the numbered sections behind ----
+        division = division_marker(line)
+        if division:
+            flush_pending(state, pending, blocks)
+            _open_unit(state, division, normalize(line), division=True)
+            pending.append(line)
+            struct_hits += 1
+            section_hits += 1
+            continue
         # --- pattern A: numbered section heading like "23. Title here" ------
-        if SECTION_RE.match(line):
+        m = SECTION_RE.match(line)
+        if m and not normalize(line[m.end():]):
+            m = None                               # a bare "23." is the end of a wrapped
+                                                   # reference ("... under section / 23.")
+        if m is None and not state["division"] and state["section_marker"].isdigit():
+            nd = SECTION_NODOT_RE.match(line)
+            if nd and int(nd.group(1)) == int(state["section_marker"]) + 1:
+                m = nd
+        if m and state["division"]:                # item 17 of a schedule is not s.17
+            if estimate_tokens(" ".join(pending)) >= DIVISION_ITEM_MIN_TOKENS:
+                flush_pending(state, pending, blocks)
+            item = "%s item %s" % (state["section_marker"],
+                                   m.group(0).strip().rstrip("."))
+            if not pending:                        # short items share one chunk, named
+                state["node"] = item               # after the first of them
+            state.update(root=item, base=item, clause="")
+            pending.append(line)
+            struct_hits += 1
+            continue
+        if m:
             flush_pending(state, pending, blocks)  # close what came before
-            m = SECTION_RE.match(line)             # capture the number
+            marker = m.group(0).strip().rstrip(".")
             heading_text = normalize(line[m.end():])  # title after the number
-            if heading_text:                       # "23. Wages" -> header block
-                blocks.append({"node": m.group(0).rstrip("."), "text": heading_text,
-                               "kind": "section_header", "chapter": state["chapter"],
-                               "section_marker": m.group(0).rstrip("."),
-                               "section_title": heading_text})
+            body = ""
+            end = TITLE_END_RE.search(heading_text)
+            if end:                                # the section's text starts on the
+                body = heading_text[end.end():]    # heading line: it is content
+                heading_text = heading_text[:end.end()].strip()
+            title = heading_text.rstrip(" .:-–—")
+            blocks.append({"node": marker, "text": heading_text,   # "23. Wages"
+                           "kind": "section_header", "chapter": state["chapter"],
+                           "section_marker": marker,
+                           "section_title": title})
             # update tracker - BEFORE matching body lines that follow
-            state["section_marker"] = m.group(0).rstrip(".")
-            state["section_title"] = heading_text
-            state["node"] = state["section_marker"]
+            _open_unit(state, marker, title)
+            if body:
+                if body.startswith("(1)"):
+                    _open_subsection(state, "1")
+                pending.append(body)
             struct_hits += 1                       # this line shaped the hierarchy
+            section_hits += 1
             continue
         # --- pattern B: sub-section start "(3) ..." --------------------------
         if SUBSEC_RE.match(line):
             flush_pending(state, pending, blocks)
             m = SUBSEC_RE.match(line)
-            state["node"] = "%s(%s)" % (state["section_marker"], m.group(1))
+            _open_subsection(state, m.group(1))
             struct_hits += 1
             pending.append(line)                   # THIS line is clause content
             continue
@@ -370,8 +501,10 @@ def hierarchy_chunk(text, doc_label, state=None):
         if CLAUSE_RE.match(line):
             flush_pending(state, pending, blocks)
             m = CLAUSE_RE.match(line)
-            state["node"] = "%s(%s)" % (state["node"].split("(")[0] if "(" in state["node"]
-                                        else state["node"], m.group(1))
+            token = m.group(1)
+            is_letter = (not ROMAN_RE.fullmatch(token)
+                         or _BEFORE_ROMAN_LETTER.get(token) == (state["clause"] or "-"))
+            _open_clause(state, token, is_subclause=not is_letter)
             struct_hits += 1
             pending.append(line)
             continue
@@ -380,21 +513,24 @@ def hierarchy_chunk(text, doc_label, state=None):
             flush_pending(state, pending, blocks)
             state["chapter"] = line                # remember as running context
             state["node"] = ""
+            if state["division"]:                  # a chapter ends any schedule
+                _open_unit(state, "", "")
             struct_hits += 1
             continue
         # --- pattern E: "PROVIDED THAT" provisos open a sub-block ------------
         if re.match(r"^Provided", line):
             flush_pending(state, pending, blocks)
-            state["node"] = (state["node"].split("(")[0] if "(" in state["node"]
-                             else state["node"]) + "(proviso)"
+            state["node"] = state["base"] + "(proviso)"   # qualifies the open
+                                                          # sub-section
             struct_hits += 1
             pending.append(line)
             continue
         # --- anything else: continuation of the current block ----------------
+        if (state["node"] and state["node"] == state["section_marker"]
+                and not state["division"] and FIRST_SUBSEC_RE.search(line)):
+            _open_subsection(state, "1")           # "... by dismissal, etc.- (1) The":
+                                                   # a wrapped heading opens sub-section 1
         pending.append(line)
-        # observed rare failure: a numbered "23." inside body text is NOT
-        # caught as a heading; acceptable for the demo - the Stage 3 gate
-        # flags continuity breaks downstream.
 
     end_table_run()
     flush_pending(state, pending, blocks)          # close the final open block
@@ -406,8 +542,12 @@ def hierarchy_chunk(text, doc_label, state=None):
     # A page that is all quoted text (e.g. a schedule an amending Act
     # substitutes) is still structured: it continues the open section. So is
     # a page whose table rows were already cut one leaf per row.
+    # In a statute, so is a page that continues an open section or opens one: a page of
+    # long paragraphs can hold s.50 and nothing else numbered. Falling back there dropped
+    # the section number, so s.50 could not be cited or paired with its 2026 amendment.
     structured = (struct_hits >= 3 or table_rows > 0
-                  or bool(quote_lines and state["section_marker"]))
+                  or bool(quote_lines and state["section_marker"])
+                  or bool(state["legal"] and (open_section or section_hits)))
     if structured:
         return fm_blocks + blocks, {
             "strategy": "hierarchical",

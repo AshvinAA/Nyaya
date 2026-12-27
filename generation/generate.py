@@ -6,7 +6,7 @@ retrieval pipeline and does not touch the network itself. The chat client is
 passed in, so tests use a fake and the CLI passes the hosted Gemini client.
 
 Result (always returned, never raised for a bad model reply):
-  status        "ok" | "malformed_output" | "no_passages"
+  status        "ok" | "malformed_output" | "no_passages" | "retrieval_failed"
   query         the question as asked
   answer        the answer text, or None when the reply was malformed
   abstain       the model's own abstention flag, or None
@@ -33,6 +33,22 @@ def _public_passage(p: Dict[str, Any]) -> Dict[str, Any]:
         "legal_status": p["legal_status"],
         "in_force": p["in_force"],
         "text_chars": len(p["text"]),
+    }
+
+
+def retrieval_failed(query: str, error: str, model: Any = None) -> Dict[str, Any]:
+    """The result when retrieval crashed. Not an abstention: nothing was searched, so
+    "the law does not address this" would be a false statement about the law."""
+    return {
+        "status": "retrieval_failed",
+        "query": query,
+        "answer": None,
+        "abstain": None,
+        "error": error,
+        "passages": {},
+        "checks": None,
+        "model": model,
+        "raw_reply": None,
     }
 
 

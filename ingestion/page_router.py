@@ -210,8 +210,12 @@ def classify_text_document(text):
     PDF). Same contract as classify_page: (label, evidence)."""
     norm = normalize(text)
     words = norm.split()
-    garbage = bool(re.search(r"\u09c1|\u09c2", norm)) if norm else False
-    # ^ diacritic marks with no base consonant -> broken Bangla extraction
+    # broken Bangla extraction: a vowel sign or hasanta with no consonant before it, a
+    # Bijoy-font dagger, or an unmapped glyph. (Testing for the signs alone called every
+    # ordinary Bangla text garbage.)
+    broken = sum(1 for w in words
+                 if re.search(r"(?:^|[^\u0980-\u09ff])[\u09be-\u09cd\u09d7]|[\u2020\u2021]|\(cid:", w))
+    garbage = bool(words) and broken / len(words) > 0.05
     lines = [ln for ln in text.splitlines() if ln.strip()]
     table_like = sum(1 for ln in lines                       # 2+ column blocks
                      for m in [re.findall(r"\S+", ln)]

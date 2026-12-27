@@ -170,6 +170,7 @@ def dense_search(
         the applicability control:
           - default   -> in_force=True AND legal_status!="superseded"
           - historical -> filter swapped out (None) so superseded text can surface.
+          - also_docs  -> documents admitted beside the filter (the question named them)
         When None, no metadata filter is applied.
     k : int
         Number of candidates to return (per-list depth; config.SEARCH_PER_LIST_K
@@ -214,6 +215,9 @@ def dense_search(
             where = clauses[0]
         elif len(clauses) > 1:
             where = {"$and": clauses}
+        also_docs = list(filter_params.get("also_docs") or [])
+        if where and also_docs:
+            where = {"$or": [where, {"doc": {"$in": also_docs}}]}
 
     # The index was written by ingestion Stage 7 with BGE-M3 (1024-dim).
     # Chroma's default query embedder (MiniLM, 384-dim) would reject with
@@ -478,6 +482,20 @@ def text_layer_of(metadata: Dict[str, Any]) -> Optional[str]:
     return metadata.get("text_layer") or None
 
 
+def is_amended_act_base(metadata: Dict[str, Any]) -> bool:
+    """True for a chunk of the base text that overlays amend: the Labour Act, 2006.
+
+    text_layer alone does not say this. The Labour Rules, 2015 are also tagged
+    consolidated_base and are numbered 1-367, so the 2026 Act's change to s.45 of the ACT
+    was paired with RULE 45, which it does not touch, and the rule was labelled as amended.
+    """
+    if text_layer_of(metadata) != "consolidated_base":
+        return False
+    if metadata.get("doc"):
+        return metadata["doc"] == rcfg.BASE_ACT_DOC
+    return metadata.get("source_act") in (None, "", rcfg.BASE_ACT_NAME)
+
+
 def amends_sections_of(metadata: Dict[str, Any]) -> List[str]:
     """Return the base-Act provisions an overlay chunk amends, as a list.
 
@@ -499,7 +517,8 @@ def same_provision(meta_a: Dict[str, Any], meta_b: Dict[str, Any]) -> bool:
          amends s.1 of the 2006 Act), so the overlay's section_number and
          section_path are never compared. An overlay chunk that amends
          nothing, or only a schedule, or the whole Act by word substitution
-         ("*"), pairs with no single base section.
+         ("*"), pairs with no single base section. The base side must be the
+         Act the overlay amends (is_amended_act_base), not the Rules.
       1. Same section_number  (the primary signal — e.g. both are section 23)
       2. Same section_path     (fallback, when section_number is missing but the
                                 path still identifes the provision)
@@ -516,6 +535,8 @@ def same_provision(meta_a: Dict[str, Any], meta_b: Dict[str, Any]) -> bool:
     if overlay_a != overlay_b:
         overlay, base = (meta_a, meta_b) if overlay_a else (meta_b, meta_a)
         base_sn = section_number_of(base)
+        if not is_amended_act_base(base):
+            return False
         return bool(base_sn) and base_sn in amends_sections_of(overlay)
 
     sn_a = section_number_of(meta_a)

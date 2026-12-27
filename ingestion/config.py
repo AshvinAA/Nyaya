@@ -20,12 +20,12 @@
 # ---------------------------------------------------------------------------
 # Folders
 # ---------------------------------------------------------------------------
-DOCS_DIR = "docs"                   # folder holding the raw corpus PDFs
 import os as _os
 
 # Anchored at the project root. These were relative paths, so every stage silently depended
 # on the working directory: a run from another folder read or wrote a different database.
 _PROJECT_ROOT = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+DOCS_DIR = _os.path.join(_PROJECT_ROOT, "docs")              # folder holding the raw corpus PDFs
 OUT_DIR = _os.path.join(_PROJECT_ROOT, "ingestion_output")   # folder where stage outputs are written
 DB_DIR = _os.path.join(_PROJECT_ROOT, "db", "chroma_db")     # Chroma persistence dir (Stage 7)
 COLLECTION = "nyaya_children"       # collection of child chunks
@@ -43,7 +43,6 @@ EMBED_BATCH = 1                     # chunks per forward pass: >1 segfaults
 # Stage 1 - Intake & content-type routing
 # ---------------------------------------------------------------------------
 TABLE_PAGE_RATIO = 0.5              # page is "table" when tables cover >= 50% area
-MIXED_PAGE_RATIO = 0.08             # page is "mixed" when tables cover >= 8% area
 EMPTY_PAGE_WORDS = 15               # fewer words + no tables = cover/blank page
 FRONT_MATTER_MAX_LINES = 25         # leading lines scanned for a gazette masthead
 
@@ -73,15 +72,9 @@ POLLUTION_MIN_PAGES = 3             # a short text repeated on at least this
 # ---------------------------------------------------------------------------
 # Stage 4 - Parent-child indexing
 # ---------------------------------------------------------------------------
-CHILD_EST_TOKEN_CAP = 120           # a leaf over this size is too big to be
-                                    # a child -> it becomes its own PARENT and a
-                                    # split-sibling set is used instead
-MIN_PARENT_EST_TOKENS = 360         # smaller sections skip parent assembly
-                                    # (the children already carry their full
-                                    # hierarchy in path metadata)
 MAX_PARENT_CHILDREN = 40            # safety valve - never assemble a parent
                                     # with more leaves than this
-PARENT_TOKEN_SOFT_CAP = 5000        # hard cap on a parent's character length
+PARENT_TOKEN_SOFT_CAP = 5000        # cap on a parent's estimated tokens
                                     # (guards the LLM context window later)
 
 # ---------------------------------------------------------------------------

@@ -9,12 +9,20 @@ One spoken turn: a worker's recording in, a spoken reply out.
   4. speak the reply and return it as WAV.
 """
 
+import re
 from typing import Any, Callable, Dict, Optional
 
 from voice import gemini_audio
 
 # Spoken when nothing intelligible was heard. Bangla wording needs a native-speaker check before use.
 REPEAT_PROMPT_BN = "দুঃখিত, আমি ভালোভাবে শুনতে পাইনি। অনুগ্রহ করে আবার বলুন।"
+
+
+def spoken_text(reply: str) -> str:
+    """The reply as it should be heard: without the [P1] passage citations, which only mean
+    something next to the passage list. The written reply keeps them."""
+    text = re.sub(r"\s*(?:\[P\d+\]\s*)+", " ", reply)
+    return re.sub(r"\s+([।.,;:!?])", r"\1", text).strip()
 
 
 def run_turn(
@@ -31,11 +39,11 @@ def run_turn(
         answer = answer_fn(transcript)
         # An empty answer cannot be spoken (synthesize refuses empty text), so ask again
         # instead of failing the call. Status says why, for the log.
-        if answer and answer.strip():
+        if answer and spoken_text(answer):
             reply, status = answer, "answered"
         else:
             reply, status = REPEAT_PROMPT_BN, "empty_answer"
-    pcm, rate = gemini_audio.synthesize(reply, call=tts_call)
+    pcm, rate = gemini_audio.synthesize(spoken_text(reply), call=tts_call)
     return {
         "status": status,
         "transcript": transcript,

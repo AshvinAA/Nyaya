@@ -60,6 +60,14 @@ def validate_table(rows_c):
     return (not reasons), reasons
 
 
+def is_framed_text(rows):
+    """True when a detected grid has text in only one column: a paragraph with a border
+    around it, not a table. Read as a table, ss.168 and 172 of the EPZ Act lost their
+    section numbers, and their text ended up as row labels with no cells."""
+    used = {i for row in rows or [] for i, cell in enumerate(row) if clean_cell(cell)}
+    return len(used) == 1
+
+
 def coerce_cell(value):
     # '17568' -> 17568, '19,310' -> 19310, '3.5' -> 3.5, else the string -
     # numeric cells should land in the JSON as numbers, per the schema, so

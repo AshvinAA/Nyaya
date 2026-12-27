@@ -35,6 +35,7 @@
 # Where per-query JSON traces are written (one file per query).
 # Already in .gitignore as retrieval_traces/.
 import os
+import re
 
 from ingestion import config as _icfg  # the one source of truth for the ingestion output folder
 
@@ -161,6 +162,24 @@ HISTORICAL_FILTER = {
     # the job of saying which text governed when.
 }
 
+# Sources that are not law, and that the default filter therefore hides. A question that
+# NAMES one of them ("what wage does the CPD report say?") is asking for that document, so
+# its chunks are let in beside the law in force, for that query only. The match is on the
+# question as asked, never on an LLM rewrite, and Stage 7 labels the text as not law.
+NAMED_SOURCES = {
+    "revision_of_the_minimum_wage_of_rmg_workers_in_2023":
+        r"\bCPD\b|centre for policy dialogue|সিপিডি|সি\.\s?পি\.\s?ডি",
+    "report_of_the_committee_on_freedom_of_association":
+        r"\bILO\b|committee on freedom of association|আইএলও",
+    "legal_500_bangladesh": r"\blegal\s*500\b",
+}
+
+
+def named_source_docs(query):
+    """Documents the question asks for by name (see NAMED_SOURCES)."""
+    return [doc for doc, pattern in NAMED_SOURCES.items() if re.search(pattern, query or "", re.I)]
+
+
 # Dense-only until the sparse upgrade lands. When sparse exists (BGE-M3 lexical
 # weights in Qdrant named vectors), Stage 2 produces a second list per variant
 # and Stage 3 fuses across both — no downstream change.
@@ -266,10 +285,27 @@ LABEL_BASE_SETTLED = "[settled law since 2018]"
 LABEL_OVERLAY_OTHER = "[amendment text — status unverified]"
 LABEL_BASE_OTHER = "[base text — an amendment covers this provision]"
 
+# Text that no pair explains, but that must never read as current law.
+LABEL_SUPERSEDED = "[superseded — earlier text of the Act, no longer in force]"
+LABEL_NOT_LAW = {   # by source_type
+    "policy_advocacy": "[not law — policy research report; its proposals are not the legal wage]",
+    "secondary_legal_guide": "[not law — secondary legal guide]",
+    "international_oversight": "[not law — international oversight report]",
+}
+
+
+def standalone_label(metadata):
+    """The label a passage carries because of what it IS, paired or not ("" for law in force)."""
+    if metadata.get("text_layer") == "historical_base" or metadata.get("legal_status") == "superseded":
+        return LABEL_SUPERSEDED
+    return LABEL_NOT_LAW.get(metadata.get("source_type"), "")
+
+
 # Stage 7 pair completion. When an overlay chunk (an amending Act) reaches the
 # final set but the base section it amends did not, pull that base section in
 # so the pair can be labelled. Both sides must be shown, so this only adds.
 BASE_ACT_DOC = "bangladesh_labour_act_2006_english_upto_2018"   # the Act overlays amend
+BASE_ACT_NAME = "Bangladesh Labour Act, 2006"
 PAIR_COMPLETION_ENABLED = _os.environ.get("RETRIEVAL_PAIR_COMPLETION", "1").strip().lower() not in ("0", "false", "no", "off")
 PAIR_COMPLETION_MAX = 3          # cap on extra base sections added per query
 

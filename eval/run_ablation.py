@@ -62,7 +62,9 @@ def run_worker(name: str, qids, lang: str) -> int:
         try:
             _, trace = retrieve(query, "abl_%s__%s" % (name, qid), use_llm=config["use_llm"])
             record = metrics.evaluate_query(trace, row)
-            record["error"] = None
+            # retrieve() records a crash in the trace instead of raising. Without this, a
+            # config that ran out of memory scored as misses, with 0 errors.
+            record["error"] = trace.get("error")
         except Exception as exc:  # recorded per query, never hidden
             record = {"query_id": qid, "error": "%s: %s" % (type(exc).__name__, exc)}
         records.append(record)

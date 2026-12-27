@@ -53,6 +53,7 @@ import re
 from ingestion.amendments import amends_section_field
 from ingestion.common import next_id
 from ingestion.doc_metadata import doc_metadata, layer_note
+from ingestion.prose_chunker import DIVISION_MARKER_RE
 
 # ---------------------------------------------------------------------------
 # Thin topic vocabulary (deliberately small; extend only with real queries)
@@ -105,12 +106,18 @@ def build_section_path(c):
     elif re.fullmatch(r"part\d+", node):           # sentence-fallback piece
         parts.append("prose part %s" % node.replace("part", ""))
     else:
-        if re.fullmatch(r"\d{1,3}", marker):
+        division = DIVISION_MARKER_RE.match(marker)
+        if re.fullmatch(r"\d{1,3}[A-Z]?", marker):   # "196A" is a section too
             parts.append("Section %s" % marker)
+        elif division:                             # "schedule_1" -> "Schedule 1"
+            parts.append("%s %s" % (division.group(1).capitalize(), division.group(2)))
+            item = re.match(r" item (\w+)", node[len(marker):])
+            if item:
+                parts.append("Item %s" % item.group(1))
         if node.startswith(marker) and "(" in node:
             rest = node[len(marker):]              # e.g. "(3)(b)" / "(proviso)"
             for m in re.findall(r"\(([^)]+)\)", rest):
-                if m.isdigit():
+                if re.fullmatch(r"\d+\w?", m):     # "3", inserted "1A" / "2ক"
                     parts.append("Sub-section (%s)" % m)
                 elif m.isalpha():
                     parts.append("Clause (%s)" % m)
@@ -130,7 +137,7 @@ def build_embed_prefix(c):
     · Section 23 · Sub-section (3)'. The prefix anchors every child to its
     section's vocabulary; it is reconstructable from section_path metadata,
     which stays the single source of truth."""
-    parts = [c.get("source_act") or c.get("doc", "")]
+    parts = [c.get("source_act") or c.get("doc", ""), c.get("search_terms") or ""]
     ch = (c.get("chapter") or "").strip()
     if ch and ch != c.get("doc"):
         parts.append(ch)
@@ -167,6 +174,8 @@ def tag_children(children, doc_meta_all):
         c["authority_rank"] = meta.get("authority_rank")
         c["translation_status"] = meta.get("translation_status")
         c["text_layer"] = meta.get("text_layer")
+        if meta.get("search_terms"):               # embedded, never shown as law text
+            c["search_terms"] = meta["search_terms"]
         # keep inserted-section letters ("196A"): the overlay's amends_section
         # names them, and pairing compares the full id (registry.same_provision)
         m = re.match(r"(\d{1,3}[A-Z]?)", c.get("section_marker") or "")

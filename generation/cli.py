@@ -39,7 +39,7 @@ def _load_gold() -> List[Dict[str, Any]]:
 
 
 def run_one(query: str, query_id: str, use_llm: bool, llm: Any) -> Dict[str, Any]:
-    from generation.generate import generate
+    from generation.generate import generate, retrieval_failed
     from retrieval.orchestrator import retrieve
 
     t0 = time.time()
@@ -47,7 +47,10 @@ def run_one(query: str, query_id: str, use_llm: bool, llm: Any) -> Dict[str, Any
     t_retrieve = time.time() - t0
 
     t1 = time.time()
-    result = generate(query, context_set, llm)
+    if trace.get("error"):
+        result = retrieval_failed(query, trace["error"], getattr(llm, "model", None))
+    else:
+        result = generate(query, context_set, llm)
     t_generate = time.time() - t1
 
     result["query_id"] = query_id
@@ -64,7 +67,7 @@ def run_from_trace(query: str, query_id: str, llm: Any) -> Dict[str, Any]:
     have been built for this query text, or the run fails rather than pairing an
     answer with the wrong context.
     """
-    from generation.generate import generate
+    from generation.generate import generate, retrieval_failed
 
     path = os.path.join(ROOT, "retrieval_traces", "%s.json" % query_id)
     with open(path, encoding="utf-8") as fh:
@@ -73,7 +76,10 @@ def run_from_trace(query: str, query_id: str, llm: Any) -> Dict[str, Any]:
         raise ValueError("trace %s was built for a different query text" % path)
 
     t0 = time.time()
-    result = generate(query, trace.get("final_context_set") or [], llm)
+    if trace.get("error"):
+        result = retrieval_failed(query, trace["error"], getattr(llm, "model", None))
+    else:
+        result = generate(query, trace.get("final_context_set") or [], llm)
     result["query_id"] = query_id
     result["source"] = "retrieval_trace"
     result["retrieval_trace"] = os.path.relpath(path, ROOT)

@@ -72,6 +72,7 @@ class Trace:
         self._expansion_source: str = "live"  # "live" or "cache"
         self._stages: Dict[str, Any] = {}
         self._fallbacks: List[Dict[str, Any]] = []
+        self._error: str | None = None   # set when retrieve() failed part-way
         self._finalized: bool = False
         self._start = time.time()
 
@@ -114,6 +115,13 @@ class Trace:
             {"stage": str(stage), "reason": reason, "used_instead": used}
         )
 
+    def set_error(self, error: str) -> None:
+        """Mark the whole run as failed. An empty context set then means "retrieval broke",
+        not "the corpus has nothing on this"."""
+        if self._finalized:
+            raise RuntimeError("trace already finalised")
+        self._error = error
+
     # -- finalize ------------------------------------------------------------
 
     def finalize(
@@ -154,6 +162,7 @@ class Trace:
             "final_context_set": context_set,
             "timings": timings,
             "overall_fallbacks": overall,
+            "error": self._error,
             "_trace_version": 1,
             "_built_at": time.time() - self._start,
         }
@@ -202,6 +211,7 @@ def assert_trace_wellformed(trace: Dict[str, Any]) -> list:
 
     Checks
     ------
+    - retrieval did not fail (trace["error"] is empty)
     - all 7 stages present in trace["stages"]
     - final_context_set non-empty
     - if flags.multi_aspect is true, Stage 5b exists and recorded mmr_applied (and
@@ -215,6 +225,9 @@ def assert_trace_wellformed(trace: Dict[str, Any]) -> list:
     """
     problems: list = []
 
+    if trace.get("error"):
+        problems.append("retrieval failed: " + str(trace["error"]))
+
     stages = trace.get("stages", {})
     missing = REQUIRED_STAGES - set(stages.keys())
     if missing:
@@ -226,10 +239,10 @@ def assert_trace_wellformed(trace: Dict[str, Any]) -> list:
     flags = trace.get("flags", {})
     s5b = stages.get("5b", {})
     if flags.get("multi_aspect"):
-        # When multi_aspect is flagged, Stage 5b MUST have run (mmr_applied=True).
-        if not s5b.get("mmr_applied"):
+        # MMR must have run, or have been skipped for a recorded reason (vectors missing).
+        if not s5b.get("mmr_applied") and not s5b.get("reason_if_skipped"):
             problems.append(
-                "multi_aspect flagged but Stage 5b has no mmr_applied"
+                "multi_aspect flagged but Stage 5b has no mmr_applied and no reason_if_skipped"
             )
     else:
         # When multi_aspect is NOT flagged, Stage 5b still runs (it is always

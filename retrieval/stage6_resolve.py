@@ -245,6 +245,11 @@ def resolve_parents(
     truncation_events: List[Dict[str, Any]] = []
     fallback_triggered = False
 
+    # Several children of one section resolve to the SAME parent. The section is handed over
+    # once, at the rank of its best child; the others are recorded, not repeated.
+    entry_by_parent: Dict[str, Dict[str, Any]] = {}
+    merged_children: List[Dict[str, Any]] = []
+
     # -- Pass 1: fetch every parent (whole parents, no splitting) ------------
     # Order parents by the incoming rank (Stage 5/5b order = relevance order).
     for child in topk_children:
@@ -304,10 +309,16 @@ def resolve_parents(
 
         pid = parent.get("parent_id") or child.get("parent_id")
         kind = parent.get("kind", "prose")
+        if pid and pid in entry_by_parent:
+            entry_by_parent[pid]["merged_child_ids"].append(cid)
+            merged_children.append({"child_id": cid, "parent_id": pid,
+                                    "kept_as": entry_by_parent[pid]["child_id"]})
+            continue
         content = _parent_content(parent)
         parent_ids.append(pid)
         resolved.append(
             {
+                "merged_child_ids": [],
                 "child_id": cid,
                 "parent_id": pid,
                 "parent_kind": kind,
@@ -320,6 +331,8 @@ def resolve_parents(
                 "rank": child.get("rank") if child.get("rank") is not None else child.get("mmr_rank"),
             }
         )
+        if pid:
+            entry_by_parent[pid] = resolved[-1]
 
     # -- Pass 2: token budget (ADVISORY: whole parents, never cut, overflow labelled) --
     # A parent is never split or cut, and no resolved entry is removed. Removing a
@@ -350,6 +363,7 @@ def resolve_parents(
     record = {
         "resolved_context": resolved,
         "parent_ids_fetched": parent_ids,
+        "merged_children": merged_children,
         "missing_parent_events": missing_events,
         "over_budget_events": truncation_events,
         "fallback_triggered": fallback_triggered,
@@ -377,7 +391,7 @@ def _notes(
 ) -> str:
     """A short human-readable note about what Stage 6 did, for the trace."""
     return (
-        "children_in=%d resolved=%d missing=%d truncated=%d budget=%s elapsed=%.3fs"
+        "children_in=%d resolved=%d missing=%d over_budget=%d budget=%s elapsed=%.3fs"
         % (
             children_in,
             resolved,

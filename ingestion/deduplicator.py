@@ -9,7 +9,8 @@
 
    - EXACT duplicates (identical text from overlap or double-extraction):
      caught by hashing normalized chunk text and demoting every copy but
-     the most authoritative one.
+     the most authoritative one - but only among copies of the SAME
+     provision (same instrument, same section; see _provision_key).
    - NEAR-duplicates (the same fact stated differently across sources -
      e.g. the gazette's wording vs CPD's paraphrase of the same fact):
      caught by pairwise embedding cosine similarity above a threshold,
@@ -119,6 +120,18 @@ def _is_bangla(text, share=0.3):
     return sum(1 for ch in letters if "ঀ" <= ch <= "৿") / len(letters) >= share
 
 
+def _provision_key(c):
+    """Which provision a chunk states. Identical wording is a duplicate only when this
+    matches too: the EPZ Act repeats Labour Act clauses word for word, and s.26(b) and
+    s.27(b) of one Act read the same, but each is separate law with its own citation.
+    The superseded 2015 text shares a layer with the current Act here, so its identical
+    copy of a section is still demoted (never the in-force one, see _applicability)."""
+    layer = c.get("text_layer") or ""
+    return (c.get("source_act") or "", c.get("section_marker") or c.get("section_number") or "",
+            c.get("amends_section") or "",
+            "base" if layer in ("consolidated_base", "historical_base") else layer)
+
+
 def _pair_allowed(a, b):
     """Version-history protection: near-dup must never merge different law
     layers or different instruments - that is version filtering's job, and
@@ -162,7 +175,7 @@ def dedup(children):
     # ---- exact duplicates: hash groups -------------------------------------
     groups = {}
     for c in live:
-        groups.setdefault(_text_hash(c), []).append(c)
+        groups.setdefault((_text_hash(c), _provision_key(c)), []).append(c)
     n_exact = 0
     for members in groups.values():
         if len(members) < 2:
